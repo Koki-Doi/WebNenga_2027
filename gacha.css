@@ -306,36 +306,6 @@
     radial-gradient(circle at 50% 50%, #fff 0%, rgba(255, 255, 255, .25) 34%, transparent 60%),
     conic-gradient(from 20deg, #ff8a8a, #ffd76e, #9aff8b, #7ad9ff, #b48bff, #ff8bd6, #ff8a8a);
 }
-/* 応援は自動演出の間だけ。タップ位置は常にステージを基準に取る。 */
-#gc-cheer { --spark: #ffd05c; --spark2: #fff3b9; }
-#gc-cheer:is([data-phase="crowd"], [data-phase="sky"]) { --spark: #7df4ff; --spark2: #ffa8e9; }
-#gc-cheer:is([data-phase="goldGate"], [data-phase="run"]) { --spark: #ff95d0; --spark2: #7df4ff; }
-#gc-cheer span {
-  position: absolute; bottom: 5%; left: 0; right: 0;
-  pointer-events: none; text-align: center; letter-spacing: .07em;
-  font-size: calc(var(--gsu) * 2.2); font-weight: 800; color: #fff;
-  text-shadow: 0 1px 3px #5d2909, 0 0 8px #873414;
-  animation: gcCheerHint 3s ease-out both;
-}
-@keyframes gcCheerHint {
-  0%, 100% { opacity: 0; }
-  14%, 80% { opacity: 1; }
-}
-#gc-cheer i {
-  position: absolute; pointer-events: none; opacity: 0;
-  width: 72px; height: 72px; margin: -36px; box-sizing: border-box;
-  border: 2px solid white; border-radius: 50%;
-  box-shadow: 0 0 8px var(--spark), inset 0 0 8px var(--spark);
-}
-#gc-cheer i::before, #gc-cheer i::after {
-  content: ''; position: absolute; left: 50%; top: 50%;
-  width: 7px; height: 7px; margin: -3.5px; transform: rotate(45deg);
-  box-shadow: 0 -48px white, 0 48px white, -48px 0 var(--spark), 48px 0 var(--spark);
-}
-#gc-cheer i::after {
-  transform: scale(.7); color: var(--spark2);
-  box-shadow: 0 -61px, 0 61px, -61px 0, 61px 0;
-}
 #gc-hud {
   position: absolute; top: calc(var(--gsu) * 1.6); right: calc(var(--gsu) * 1.6);
   display: flex; gap: calc(var(--gsu) * 1);

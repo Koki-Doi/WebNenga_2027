@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { initHaptics, initGachaCheer } from '../js/haptics.js';
+import { initHaptics } from '../js/haptics.js';
 
-function setup({ ua = 'iPhone', supported = true, reduced = false } = {}) {
+function setup({ ua = 'Mozilla/5.0 (iPhone) Safari', platform = '', supported = true, reduced = false } = {}) {
   const pulse = { switch: supported, disabled: true };
   const motion = Object.assign(new EventTarget(), { matches: reduced });
   const classes = new Set();
@@ -11,7 +11,7 @@ function setup({ ua = 'iPhone', supported = true, reduced = false } = {}) {
       getElementById: id => id === 'tap-haptic' ? pulse : null,
       documentElement: { classList: { toggle: (name, on) => on ? classes.add(name) : classes.delete(name) } },
     },
-    navigator: { userAgent: 'Mozilla/5.0 (' + ua + ') Safari' },
+    navigator: { userAgent: ua, platform },
     matchMedia: () => motion,
   });
   return {
@@ -39,42 +39,14 @@ test('端末の「視差効果を減らす」に追従する', () => {
   t.check(false);
 });
 
-test('全11場面で連続して応援でき、セリフ・確定画面・終了後は応援が残らない', () => {
-  let click, flashes = 0, active = false;
-  const hint = { hidden: false };
-  const spark = {
-    style: {},
-    animate() {
-      assert.equal(active, false, '連打で光を重ねない');
-      flashes++;
-      active = true;
-      return { cancel() { active = false; } };
-    },
-  };
-  const label = {
-    dataset: {}, hidden: true,
-    querySelector: selector => selector === 'span' ? hint : spark,
-    addEventListener(type, handler) { assert.equal(type, 'click'); click = handler; },
-  };
-  const setPhase = initGachaCheer(label);
-  const tap = { isTrusted: true, offsetX: 140, offsetY: 375 };
-  const scenes = ['fan', 'dash', 'doorOpen', 'crowd', 'sky', 'whiteflash',
-    'gateWide', 'gatePass', 'lamp', 'goldGate', 'run'];
-  for (const phase of scenes) {
-    setPhase(phase);
-    assert.equal(label.hidden, false);
-    assert.equal(label.dataset.phase, phase);
-    click({ isTrusted: false });
-    click(tap);
-    click(tap);
+test('アプリ内ブラウザでも iPhone と switch の両方を確認して有効にする', () => {
+  for (const browser of [
+    { ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Line/15.0.0' },
+    { ua: 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148 Instagram 350.0' },
+    { ua: 'CustomApp/1.0', platform: 'iPhone' },
+  ]) {
+    setup(browser).check(true);
+    setup({ ...browser, supported: false }).check(false);
   }
-  assert.equal(hint.hidden, true);
-  assert.deepEqual(spark.style, { left: '140px', top: '375px' });
-  for (const phase of ['speech', 'reveal', null]) {
-    setPhase(phase);
-    assert.equal(label.hidden, true);
-    assert.equal(active, false);
-    click(tap);
-  }
-  assert.equal(flashes, scenes.length * 2);
+  setup({ ua: 'CustomApp/1.0', platform: 'iPad' }).check(false);
 });
