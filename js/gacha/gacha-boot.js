@@ -4,6 +4,7 @@
 // 演出エンジンは 年賀状2027/gacha-demo を移植（js/gacha/ 以下）。
 import { parseHash, decodeData } from '../utils.js';
 import { createCardTracker, setActiveGacha } from '../card-analytics.js';
+import { initGachaCheer } from '../haptics.js';
 import { createFrameStats } from './frame-stats.js';
 
 let started = false;      // このロードで一度でも再生したか
@@ -71,6 +72,9 @@ function buildOverlay() {
           <div class="gc-tap-hint">TAP ▼</div>
         </div>
         <div id="gc-flash" class="gc-ov"></div>
+        <label id="gc-cheer" class="haptic-target" for="tap-haptic" aria-hidden="true" hidden>
+          <span>タップで応援！</span><i></i>
+        </label>
         <label id="gc-tap" class="haptic-target" for="tap-haptic" aria-hidden="true" hidden></label>
         <div id="gc-hud">
           <button id="gc-skip">SKIP ▶▶</button>
@@ -100,6 +104,7 @@ async function initEngine(cardData) {
   const overlay = buildOverlay();
   const stageEl = overlay.querySelector('#gc-stage');
   const tapLabel = overlay.querySelector('#gc-tap');
+  const setCheerPhase = initGachaCheer(overlay.querySelector('#gc-cheer'));
   const { W } = world;
   // ゲートの番号札は canvas に描く。数字のフォントが間に合っていなければ、届いた時点で描き直す
   const digitsReady = document.fonts.check(...DIGITS);
@@ -198,6 +203,7 @@ async function initEngine(cardData) {
     for (let i = idx; i < PHASES.length; i++) {
       if (tk.cancelled) return;
       state.phase = PHASES[i].name;
+      setCheerPhase(state.phase);
       try {
         await PHASES[i].enter(tk);
       } catch (e) {
@@ -320,6 +326,7 @@ async function initEngine(cardData) {
         });
       } finally {
         setActiveGacha(null);
+        setCheerPhase(null);
         token?.cancel();
         stopLoop();
         await new Promise((res) => {

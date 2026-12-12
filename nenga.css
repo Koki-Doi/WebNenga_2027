@@ -433,18 +433,6 @@ html.haptics-on .haptic-target:not([hidden]) {
   pointer-events: auto; cursor: pointer; touch-action: manipulation;
   -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none;
 }
-#haptic-setting:not([hidden]) {
-  position: fixed; z-index: 65;
-  top: max(12px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right));
-  display: inline-flex; align-items: center; gap: 10px;
-  box-sizing: border-box; min-height: 44px; padding: 6px 10px 6px 16px;
-  border-radius: 999px; border: 1px solid rgba(29,29,29,.14);
-  background: rgba(255,255,255,.92); color: var(--brand-dark);
-  font: 600 14px 'Noto Sans JP', system-ui, sans-serif;
-  box-shadow: 0 3px 10px rgba(0,0,0,.05);
-}
-#haptic-enabled { margin: 0; }
-html.editing-open #haptic-setting:not([hidden]) { display: none; }
 
 .pc-only { display: none; }
 @media (min-width: 900px) {
