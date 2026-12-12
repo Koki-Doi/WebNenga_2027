@@ -2,6 +2,7 @@
 import { initEditor } from './editor.js';
 import { initCardControls } from './card-controls.js';
 import { initCardEffects } from './card-effects.js';
+import { initHaptics } from './haptics.js';
 import { initPrint } from './print.js';
 
 // 初期ロード中インジケータ（index.html 直書き）をフェードアウトして除去。
@@ -30,6 +31,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   initCardControls({ container, card, isEditorOpen });
   initCardEffects({ container, card });
+  initHaptics();
   initEditor();
   initPrint();
   dismissPageLoading();

@@ -311,6 +311,7 @@
   display: flex; gap: calc(var(--gsu) * 1);
   pointer-events: auto; z-index: 50;
 }
+#gc-hud .haptic-target { border-radius: calc(var(--gsu) * 3); }
 #gc-hud button {
   border: none; cursor: pointer;
   background: rgba(0, 0, 0, .38);

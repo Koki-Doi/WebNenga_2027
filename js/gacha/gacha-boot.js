@@ -71,8 +71,10 @@ function buildOverlay() {
           <div class="gc-tap-hint">TAP ▼</div>
         </div>
         <div id="gc-flash" class="gc-ov"></div>
+        <label id="gc-tap" class="haptic-target" for="tap-haptic" aria-hidden="true" hidden></label>
         <div id="gc-hud">
           <button id="gc-skip">SKIP ▶▶</button>
+          <label class="haptic-target" for="tap-haptic" aria-hidden="true"></label>
         </div>
       </div>
     </div>`;
@@ -97,6 +99,7 @@ async function initEngine(cardData) {
 
   const overlay = buildOverlay();
   const stageEl = overlay.querySelector('#gc-stage');
+  const tapLabel = overlay.querySelector('#gc-tap');
   const { W } = world;
   // ゲートの番号札は canvas に描く。数字のフォントが間に合っていなければ、届いた時点で描き直す
   const digitsReady = document.fonts.check(...DIGITS);
@@ -152,20 +155,29 @@ async function initEngine(cardData) {
         });
       },
       wait(s) { return tk.tw({ v: 0 }, { v: 1, duration: s }); },
-      tap() {
+      tap(timeout) {
         return new Promise((res) => {
           if (tk.cancelled) return res();
-          const h = () => { cleanup(); res(); };
-          const key = (e) => { if (e.target === overlay && ['Enter', ' '].includes(e.key)) { e.preventDefault(); h(); } };
-          const cleanup = () => {
-            stageEl.removeEventListener('pointerdown', h);
+          // 触覚用の label は指を離して click が届くまで残す。それ以外は従来の押下時に進める。
+          const tap = () => finish('tap');
+          const cancel = () => finish('cancelled');
+          const press = (e) => { if (e.target !== tapLabel) tap(); };
+          const key = (e) => { if (e.target === overlay && ['Enter', ' '].includes(e.key)) { e.preventDefault(); tap(); } };
+          function finish(reason) {
+            // 古い画面のタイムアウトで新しい画面の label を消さない。
+            if (!tk._cleanups.delete(cancel)) return;
+            tapLabel.hidden = true;
+            tapLabel.removeEventListener('click', tap);
+            stageEl.removeEventListener('pointerdown', press);
             overlay.removeEventListener('keydown', key);
-            tk._cleanups.delete(cleanup);
-            res();
-          };
-          tk._cleanups.add(cleanup);
-          stageEl.addEventListener('pointerdown', h);
+            res(reason);
+          }
+          tk._cleanups.add(cancel);
+          tapLabel.hidden = false;
+          tapLabel.addEventListener('click', tap);
+          stageEl.addEventListener('pointerdown', press);
           overlay.addEventListener('keydown', key);
+          tk.wait(timeout).then(() => finish('timeout'));
         });
       },
     };
@@ -250,7 +262,7 @@ async function initEngine(cardData) {
   overlay.querySelector('#gc-hud').addEventListener('pointerdown', (e) => e.stopPropagation());
 
   // ---- HUD ----
-  overlay.querySelector('#gc-skip').addEventListener('click', (e) => {
+  overlay.querySelector('#gc-hud').addEventListener('click', (e) => {
     e.stopPropagation();
     skipped = true;
     trackGacha('gacha_skip', { phase: state.phase });
@@ -375,7 +387,8 @@ window.addEventListener('DOMContentLoaded', () => {
     if (!data || qs.has('nogacha')) return;     // 共有リンク以外は通常動作
     // ここからジョーク: フリップさせずにガチャへ
     e.stopImmediatePropagation();
-    e.preventDefault();
+    // label の既定動作（スイッチへの転送）は止めない。
+    if (!e.target.classList.contains('haptic-target')) e.preventDefault();
     started = true;
     container.removeEventListener('click', intercept, true);
     showLoading();

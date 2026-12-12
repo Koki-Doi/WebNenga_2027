@@ -436,7 +436,7 @@ export function makePhases() {
       if (tk.cancelled) break;
       await UI.animateSpeech(line, tk);
       if (tk.cancelled) break;
-      const how = await Promise.race([tk.tap().then(() => 'tap'), tk.wait(3.0).then(() => 'auto')]);
+      const how = await tk.tap(3.0);
       if (tk.cancelled) break;
       if (how === 'tap') state.speechTaps++; else state.speechAuto++;
     }
@@ -488,7 +488,7 @@ export function makePhases() {
     state.frame = (dt, t) => { W.revealRays.rotation.z = t * .07; };
     tk.tw(cs(), { pz: 3.0, duration: 3.0, ease: 'power1.out' });
     // タップで実物の年賀状へ（長めの保険タイムアウト付き）
-    const exit = await Promise.race([tk.tap().then(() => 'tap'), tk.wait(30).then(() => 'timeout')]);
+    const exit = await tk.tap(30);
     if (tk.cancelled) return;
     state.revealExit = exit;
     await UI.flash(.16, .65, .1);
