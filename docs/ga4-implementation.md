@@ -46,7 +46,7 @@
 | `card_flip_to_back` | 訪問中に初めて裏面へ変化。`sec_to_back` はそのカードの訪問開始からの秒数。非表示時間も含み、編集の自動反転も対象。見た目別に比べるため `template_id/bg_type` も付く |
 | `card_leave` | 非表示、pagehide、別IDへ切替・リンク解除。`engaged_sec/flip_count` は前回送信からの差分。beacon指定。`template_id/bg_type` 付き。ガチャ再生中なら `phase/avg_fps/min_fps` も付く |
 | `js_error` | `error_code=script_error/unhandled_rejection`。1ロード最大3件。`error_message` にError.messageまたは拒否理由・イベントのmessageを送信。スタック全体の専用送信はしない。`ui_context`（card/editor/gacha/none）付き。カードを開いていない時は氏名・本文なしのページイベントとして送る |
-| `gacha_start` | 再生開始。通常クリック経路は `wait_ms`・`preloaded`（yes/no）・`init_ms` 付き。端末性能 `dpr/cpu_cores/device_memory`（取得できる場合のみ） |
+| `gacha_start` | 再生開始。通常クリック経路は `wait_ms`・`preloaded`（yes/no）・`init_ms` 付き。`init_ms` は組み立て開始から開演できるまでの時間。2026-12-23以降は最初の場面までの時間で、カードが舞い降りるあいだ休む分も含む（以前は全場面の組み立て時間なので、前後の値は比べない）。端末性能 `dpr/cpu_cores/device_memory`（取得できる場合のみ） |
 | `gacha_skip` | SKIP時の `phase` |
 | `gacha_mute` | ミュート切替。`muted`（on/off）と `phase`。※2026-11-22 にガチャの音（BGM・効果音・🔊ボタン）を廃止したため現在は送られない（許可リストには残置） |
 | `gacha_complete` | `duration_sec` と `completion_reason=completed/skipped/error`。途中フェーズ例外があればerrorを優先。`avg_fps/min_fps`、`speech_taps/speech_auto`、結果画面まで進んだ場合は `reveal_exit`（tap/timeout） |

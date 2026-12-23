@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>自動振動の確認 | Web年賀状</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: auto; max-width: 480px; padding: 30px 22px; background: #faf7f1; color: #302722; font: 16px/1.65 system-ui, sans-serif; }
+  small { font-weight: 700; color: #a42f22; letter-spacing: .08em; }
+  h1 { font: bold 28px/1.4 serif; margin: 4px 0 14px; }
+  p { margin: 12px 0; }
+  #mode { background: #f1e9db; padding: 14px 16px; border-radius: 12px; }
+  button { border: 0; color: #fff; background: #97251d; font: 700 16px/1.4 system-ui, sans-serif; padding: 14px; width: 100%; border-radius: 12px; }
+  button:disabled { background: #71665e; }
+  input { position: absolute; visibility: hidden; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+  td, th { padding: 9px 0; border-bottom: 1px solid #d9d1c6; text-align: right; }
+  td:first-child, th:first-child { text-align: left; }
+  #context, footer { font-size: 14px; color: #675c51; }
+</style>
+<small>Web年賀状　／　iPhone Safari</small>
+<h1>指を離した後の振動</h1>
+<p id="mode" role="status">自動振動の方法を調べています。</p>
+<p id="context"></p>
+<input type="checkbox" switch id="tap-haptic" disabled tabindex="-1" aria-hidden="true">
+<section id="trial" hidden>
+  <p>開始ボタンを1回押して指を離し、そのまま<span id="duration">23</span>秒間お待ちください。音は出ません。</p>
+  <button id="start" type="button">無音で試す</button>
+  <p id="result" role="status"></p>
+  <table>
+    <thead><tr><th>予定</th><th>実行</th><th>操作直後</th><th>要求</th></tr></thead>
+    <tbody id="log"></tbody>
+  </table>
+  <p>「操作直後」は、Safariが直近の操作を一時的に有効とみなしているかを表します。振動の許可状態は分かりません。試験中に再び触れると、測定を中止します。</p>
+</section>
+<footer>ブラウザ上の実行記録と、実際の振動は別々に確認してください。端末情報や結果は送信しません。</footer>
+<script type="module">
+  import { initHaptics, isIPhone, timedHapticMethod, createTimedHaptic } from '../js/haptics.js';
+
+  const $ = id => document.getElementById(id);
+  initHaptics();
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  // 無音試験ではスピーカーを出力先にしない。開始時の再判定にも同じ条件を使う。
+  const method = timedHapticMethod(window);
+  const methods = {
+    playHaptics: 'Web Haptics API',
+    vibrate: 'Vibration API',
+    legacy: '旧版の標準スイッチ',
+    afterTap: '旧版の標準スイッチ（タップ直後のみ）',
+  };
+  const checks = method === 'afterTap' ? [500] : [500, 2000, 6500, 17330, 22330];
+  const duration = method === 'afterTap' ? 1 : 23;
+  $('duration').textContent = duration;
+  const seconds = ms => (ms / 1000).toFixed(2) + '秒';
+  let driver, started;
+  const timers = [];
+  function describe() {
+    $('trial').hidden = !method || motion.matches;
+    $('context').textContent = [
+      window.isSecureContext ? 'セキュアな接続' : '安全な接続を必要とする機能は、この接続では判定できません。',
+      '標準スイッチ ' + ($('tap-haptic').switch ? 'あり' : 'なし'),
+    ].join('　');
+    if (!isIPhone(navigator)) $('mode').textContent = 'iPhoneのSafariで開いてください。';
+    else if (motion.matches) $('mode').textContent = '「視差効果を減らす」が有効なため試験を停止しました。';
+    else if (!method) $('mode').textContent = 'このページから自動振動を要求する手段が見つかりません。試験は実行していません。';
+    else $('mode').textContent = methods[method] + ' を検出しました。実際の振動は手で確かめてください。';
+  }
+  function stop(reason) {
+    if (!driver) return;
+    for (const timer of timers) clearTimeout(timer);
+    timers.length = 0;
+    driver.stop?.();
+    driver.dispose?.();
+    driver = null;
+    $('start').disabled = false;
+    $('start').textContent = 'もう一度試す';
+    $('result').textContent = reason;
+  }
+  function check(ms, row) {
+    if (!driver) return;
+    if (document.hidden || motion.matches) return stop('試験を中止しました。');
+    const elapsed = performance.now() - started;
+    const active = navigator.userActivation?.isActive;
+    row.cells[1].textContent = seconds(elapsed);
+    row.cells[2].textContent = active === undefined ? '不明' : active ? 'はい' : 'いいえ';
+    let status;
+    if (elapsed - ms > 100) status = '遅延で省略';
+    else {
+      try {
+        const response = driver.fire(.8);
+        status = response === false ? '拒否' : method === 'afterTap' ? '予約' : '呼出済';
+        response?.catch?.(() => { row.cells[3].textContent = '拒否'; });
+      } catch { status = 'エラー'; }
+    }
+    row.cells[3].textContent = status;
+  }
+  $('start').addEventListener('click', e => {
+    if (!e.isTrusted || driver || !method || motion.matches || document.hidden) return;
+    started = performance.now();
+    driver = createTimedHaptic(window);
+    if (!driver) return describe();
+    $('start').disabled = true;
+    $('result').textContent = '本体を持ち、画面から指を離してください。';
+    $('log').replaceChildren();
+    for (const ms of checks) {
+      const row = $('log').insertRow();
+      for (const text of [seconds(ms), '–', '–', '–']) row.insertCell().textContent = text;
+      timers.push(setTimeout(() => check(ms, row), ms));
+    }
+    timers.push(setTimeout(() => stop('試験終了。呼び出しだけでは振動の有無を判定できません。'), duration * 1000));
+  });
+  for (const event of ['pointerdown', 'keydown', 'pagehide', 'blur']) {
+    window.addEventListener(event, e => {
+      if (e.isTrusted && (event !== 'blur' || e.target === window)) stop('試験を中止しました。');
+    }, true);
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stop('試験を中止しました。'); });
+  motion.addEventListener('change', () => { stop('試験を中止しました。'); describe(); });
+  describe();
+</script>
+</html>

@@ -8,15 +8,42 @@
 - エディタは「×」ボタンまたは Esc キーで閉じます。
 - 右下の「印刷」ボタン（PCのみ）から印刷プレビューを開きます。モバイルはブラウザ標準の印刷から出力してください。
 - カードはクリック / Enter / Space / 左右スワイプで裏表反転します。
-- ジャイロによる傾き操作は、タッチ対応のiPhone・iPad・Androidで端末方向APIが利用できる場合に有効です。許可が必要なブラウザでは「Gyroを有効化」を表示し、許可後に消えます。PC（タッチ対応Windowsを含む）ではボタンを表示せず、マウスで傾きを操作します。
+- ジャイロによる傾き操作は、タッチ対応のiPhone・iPad・Androidで端末方向APIが利用できる場合に有効です。許可が必要なブラウザでは「Gyroを有効化」を押したときだけ許可を求め、許可後にボタンが消えます。PC（タッチ対応Windowsを含む）ではボタンを表示せず、マウスで傾きを操作します。
 
 ## iPhoneの触覚フィードバック
 
-iPhoneでは、[iOS 18のSafariで追加されたスイッチの触覚](https://webkit.org/blog/15865/webkit-features-in-safari-18-0/#switch)を利用します。アプリ内ブラウザでもiPhoneと標準スイッチの対応を検出すると有効にします。実際に振動するかはアプリと端末の設定によります。Web年賀状では「視差効果を減らす」が有効なときは触覚をオフにします。
+iPhoneでは、カードの反転やガチャのタップに[iOS 18からのスイッチの触覚](https://webkit.org/blog/15865/webkit-features-in-safari-18-0/#switch)を使います。アプリ内ブラウザでもiPhoneと標準スイッチを検出すれば有効です。実際に振動するかは端末とアプリの設定によります。
 
-- ガチャの扇子から発走までは操作なしで進みます。画面をタップすると短い触覚だけが返り、再生速度や結果は変わりません。
-- カードの反転、ガチャ開始、SKIP、セリフ送り、結果を閉じるタップにも短いシステム触覚を1回ずつ対応させています。
-- スワイプ、キーボード操作、演出の自動進行では触覚を追加しません。Safariでは振動の強さや周波数を指定できません。[WebKitのタップ判定](https://github.com/WebKit/WebKit/pull/65327)に合わせ、操作領域の `label` から `input type="checkbox" switch` にタップを伝えます。
+### ガチャの自動演出
+
+**現行のiPhone Safariでは、指を離した後に本体のモーターを動かせません。** [Vibration APIに非対応](https://caniuse.com/vibration)で、[スイッチによる触覚には直接操作が必要](https://github.com/WebKit/WebKit/pull/65327)です。このため現行のSafariでは、ガチャの自動演出中に振動も音も出しません。スピーカーの低い音で揺らす方式は2026年12月23日に外しました。
+
+扇子、扉、10個のゲートの発光、発走ランプ、発走、カードの登場、星3つの計18か所に、振動に対応した環境で使うタイミングを設定しています。通常ゲートは1打、虹は2打、発走は3打です。
+
+カメラが各ゲートを通過する時刻を発光と打点の両方に使います。描画が止まって複数のゲートを通過した場合、色はすべて更新し、直近125ミリ秒以内の最後の1か所だけに合図を出します。
+
+- iPhoneが[提案中のWeb Haptics API](https://github.com/WICG/web-haptics/blob/main/readme.md)を提供する場合は打点ごとに強さを指定します。Vibration APIだけを提供する場合は、場面ごとに振動時間と休止時間をまとめて渡します。いずれも現行のSafariでは利用できません。
+- [旧版での動作報告](https://github.com/samdenty/ios-vibrator-pro-max#limitations)に基づき、Safari 18.0〜18.3では各場面で、18.4〜26.4ではタップ直後の950ミリ秒に収まる場面に限って、専用ラベルで触覚を要求します。旧版での実際の振動は未確認です。[Safari 26以降のOS表記は固定](https://webkit.org/blog/17333/)されるため、Safariのバージョンを優先します。
+- 「視差効果を減らす」が有効な間は触覚を抑えます。SKIP時やページを離れたときには残りの打点を破棄します。
+- [実機確認ページ](tests/ios-haptics.html)は、自動振動を要求できる候補がある場合だけ試験を表示します。開始操作から0.50秒、2秒、6.50秒、17.33秒、22.33秒後の実行時刻と操作状態を記録します。タップ直後に限られる旧版は0.50秒の1点だけです。実際に振動したかは別途確認が必要です。
+
+発動位置は `js/gacha/gacha-phases.js` の `tk.impact(...)` で指定します。パターンの時間差と強さは `js/gacha/gacha-impacts.js` で調整できます。
+
+### 振動の設計データと実機での確認
+
+[gacha.ahap](docs/gacha.ahap) は、開演を0秒として、セリフを自動で送った場合の23打を記録した[Appleの触覚パターン形式](https://developer.apple.com/documentation/corehaptics/representing-haptic-patterns-in-ahap-files)の設計資料です。扇子は0.33秒、発走は17.33秒、最後の星は22.33秒です。手動でのスキップや読み込みの遅延は含みません。
+
+2026年12月15日にiPhoneのSafariで、無音の6秒間の動画と専用のAHAPを使って検証しました。HLSのマスタープレイリストで `com.apple.hls.haptics.url` に振動データのURLを指定しましたが、動画の再生中にAHAPの取得はなく、端末も振動しませんでした。Safari版のガチャは動画やAHAPを読み込みません。
+
+2026年12月19日に[MP4に直接埋め込んだ触覚トラックの試験](tests/ios-haptics-media.html)も行いました。音声を含まない動画にガチャの23打を格納し、iPhoneのSafariで24秒間再生できましたが、振動は感じられませんでした。この試験用の動画は本編では読み込みません。
+
+同日、[CAFの触覚チャンネルの比較試験](tests/ios-haptics-caf.html)では、前後半の片方だけに触覚信号を入れてミュート再生しました。iPhoneのSafariで12秒間再生できましたが、どちらの区間でも振動は感じられませんでした。この方式も本編には組み込んでいません。
+
+[調査記録と再試験の手順](docs/ios-haptics-research.md)に、AppleとWebKitの仕様、関連論文、実機で確認できた範囲をまとめました。Node.js 24で `node tests/check-safari-haptics.mjs` を実行すると、公開されている実装や対応状況の変化を調べられます。
+
+### 動画に合わせる設計ツール
+
+[ハプティックデザインツール](tools/haptic-designer/README.md)は、任意の動画に打点を置き、動画の音と一緒にスピーカーで鳴らして確かめる編集画面です。`node tools/haptic-designer/serve.mjs` で起動します。音が急に大きくなる位置へ打点の候補を置き、タイムラインで動かして、AHAPやWAVへ書き出せます。年賀状の本編からは読み込みません。
 
 ## 主な機能
 - 宛名面と挨拶面のリアルタイム編集・プレビュー
@@ -28,15 +55,20 @@ iPhoneでは、[iOS 18のSafariで追加されたスイッチの触覚](https://
 
 ## 年賀状ガチャ演出について
 - 発動条件: `#id=…&data=…` 付きの共有リンクで開き、宛名面を初回タップしたとき（エディタ表示中・2回目以降は通常のフリップ）
-- 流れ: 扇子「激熱ッ！」→ 赤い廊下を年賀ハガキが舞い赤茶の両開き扉へ → 扉開放 → ペンライトの観客席 → スタートゲート全景 → 枠番パン（1番=金 →10番=虹） → 発走ランプ点灯 → 虹ゲートから発走（ハガキ疾走） → セリフ → SSR確定演出（実データの裏面が名前帯・★3付きで登場） → タップで本物の裏面へ
-- ハガキの表裏は画面の実カードから作る。両面とも、画面の実レイアウトを1文字ずつ測って canvas へ描く（`js/print.js` の `renderAddressFaceCanvas` / `renderGreetingFaceCanvas`）。html2canvas は文書を複製して組み直すため、縦書き・`cqh` 単位・挨拶文の改行位置が画面と変わることがあり、演出では使わない（印刷機能だけが使う）。宛名面は開演時、挨拶面はセリフ画面の間に作り、確定画面は完了を待つ（失敗時は手描きの予備を表示）
-- 初回描画の引っかかりを避けるため、シェーダのコンパイルとテクスチャ転送は先読み中に済ませる（`prewarm`）。ゲートは全景では全房とも鉄色で、横パンで光った瞬間に金・虹へ変わる
+- 流れ: 扇子「激熱ッ！」→ 赤い絨毯の廊下を年賀ハガキが駆け、扉を開ける → 観客席から走路へ振り向く → 白い光の中へ突っ込み、スタートゲート全景 → 扉の前を横切る（1番=金 →10番=虹） → 発走ランプ点灯 → 虹の扉を破って発走 → セリフ → SSR確定演出（実データの裏面が芝の上へ跳んできて、名前の帯と★3が付く） → タップで本物の裏面へ
+- ハガキの表裏は画面の実カードから作る。両面とも、画面の実レイアウトを1文字ずつ測って canvas へ描く（`js/print.js` の `renderAddressFaceCanvas` / `renderGreetingFaceCanvas`）。html2canvas は文書を複製して組み直すため、縦書き・`cqh` 単位・挨拶文の改行位置が画面と変わることがあり、演出では使わない（印刷機能だけが使う）。宛名面は開演時、挨拶面はセリフ画面の間に作り、確定画面は完了を待つ。作れなかったときと、4秒待っても届かないときだけ、手描きの予備を描いて代える
+- ゲートは全景では全房とも鉄色で、横パンで光った瞬間に金・虹へ変わる
+- 読み込み: 共有リンクで開いた瞬間から、カードの表示と並行して裏で準備する。`index.html` の先頭のスクリプトが部品（three.js・gsap・`js/gacha/`）を低い優先度で取り寄せ、絵48枚は別スレッド（Worker）で描く。3Dは最初の画が出てから数msずつの細切れで組み立て、カードが舞い降りるあいだは手を止める。準備の途中でタップされたら残りを急ぎ、最初の場面が整いしだい始まる。残りは上演の裏で、1コマに1つずつ進める
 - 無効化: URLに `?nogacha` を付ける（例: `…/?nogacha#id=…`）
 - デバッグ: `?gphase=フェーズ名` で任意フェーズから自動再生（fan / dash / doorOpen / crowd / sky / whiteflash / gateWide / gatePass / lamp / goldGate / run / speech / reveal）
-- 実装: `js/gacha/`（three.js + gsap を CDN の import map で解決、ビルド不要）と `gacha.css`。エンジンは共有リンク閲覧時のみアイドル時間に遅延ロード
-  - `race-art.js`: ゲート扉・番号札・鋳鉄飾り・雲・芝などを canvas に描く関数群（原作の録画 `movie/frames` を見て描き起こした絵。画像ファイルは持たない）
-  - `gacha-fx.js`: ゲート通過時の光の粒・発走のスピード線・年賀状のきらめき軌跡（いずれも 1 draw call）
-  - 造形の確認は `model-preview.html`、カメラの連続性は `node --test tests/*.mjs`
+- 実装: `js/gacha/`（three.js + gsap を CDN の import map で解決、ビルド不要）と `gacha.css`。読み込むのは共有リンクで開いたときだけで、`?nogacha` や編集だけの表示では読み込まない
+  - 準備と上演: `gacha-engine.js`（組み立てと上演）、`gacha-boot.js`（タップの受け取り・計測）、`pace.js`（裏の仕事の歩調）、`painter.js`・`paint-worker.js`・`paintings.js`（絵を別スレッドで描く。使えなければその場で描く）、`rehearse.js`（シェーダの組み立て・絵の転送・最初の描画を先に済ませる）。`js/gacha/` にファイルを足したら `index.html` 先頭の一覧にも足す（過不足は `tests/gacha-preload.test.mjs` が検査する）
+  - 動き: `corridor-camera.js`（廊下）、`race-layout.js`（競馬場〜発走〜登場）、`speech-layout.js`、`result-layout.js`。原作の録画 `movie/frames`（10fps）の柱・看板・手すりの位置から逆算したカメラ・被写体・光の値を「秒数 → 画」の関数で持つ。`gacha-phases.js` はそれを順に再生するだけ
+  - 3Dの模型: `corridor-model.js`、`stadium-model.js`・`crowd.js`（観客）、`race-ground.js`（芝・柵・並木・空）、`gate-model.js`、`lamp-model.js`、`fan-hand.js`。陰影は光源で計算せず、原作の画面の色で面ごとに塗る
+  - 絵: `*-art.js` と `paint-kit.js` が canvas に描く（画像ファイルは持たない）。iPhone の Safari で使えない canvas の `filter`・`letterSpacing` は使わない
+  - 平らな画: `speech-scene.js`（セリフ）と `result-scene.js`（★3確定）。後処理を通さず、画面へ直接重ねる（`flat-kit.js`）
+  - 光と粒: `gacha-fx.js`（扉の光の粒・きらめき軌跡）、`confetti.js`、`lens-flare.js`。いずれも 1 draw call
+  - 造形とカメラの確認は `model-preview.html`、原作の画面との位置合わせや途切れのなさは `node --test tests/*.test.mjs`
 - 本演出はウマ娘のガチャ演出のファンメイド・パロディです（Cygames とは無関係。画面内への注釈表示はなし）
 
 ## Google Analytics（カード単位の計測）
@@ -76,10 +108,11 @@ iPhoneでは、[iOS 18のSafariで追加されたスイッチの触覚](https://
   - `message-autofit-lite.js` : 挨拶文の自動フィット（軽量版）  
   - `print.js` : 画面を画像化して印刷（宛名縦積みなどの前処理を含む）  
   - `image-utils.js`, `storage.js`, `templates.js`, `utils.js`, `csv-mode.js` ほか補助スクリプト
+- `tools/haptic-designer/` : 動画に触覚の打点を置く編集ツール（本編からは読み込まない）
 
 ## 開発メモ
-- **模型室**: `model-preview.html` を同じ静的サーバーで開くと、扇子・廊下の扉・ゲート・観客席・コース・サンプル年賀状を回転／拡大して確認できます。カメラ演出の実時間再生とコマ送り、扉の開閉、ワイヤーフレーム、視点リセットに対応。実際の共有カードは読み込みません。
-- **回帰確認**: Node.js で `node --test tests/*.test.mjs`（2026-09-27時点で34件）。3D形状は別途、静的サーバー上の `tests/model-geometry.html` で10項目を確認できます（Three.jsのCDN接続が必要）。
+- **模型室**: `model-preview.html` を同じ静的サーバーで開くと、扇子・廊下の扉・ゲート・観客席・コース・発走・セリフ・確定画面など13場面を確認できます。カメラと光は本編の場面をそのまま借りるので、実時間の再生もコマ送りも本編と同じ画になります。模型の回転／拡大、扉の開閉、ワイヤーフレーム、視点リセットに対応。実際の共有カードは読み込みません。
+- **回帰確認**: Node.js で `node --test tests/*.test.mjs`（2026-12-23時点で132件）。3D形状は別途、静的サーバー上の `tests/model-geometry.html` で11項目を確認できます（Three.jsのCDN接続が必要）。
 - 現行コード全体とGA4の調査は [`docs/code-audit.md`](docs/code-audit.md)、性能・ジャイロの変更履歴は [`docs/performance-review.md`](docs/performance-review.md) を参照してください。
 - モデリング改善と調査記録は [`docs/project-review.md`](docs/project-review.md) を参照してください。
 - ビルドレス構成です。編集後はブラウザをリロードするだけで反映されます。

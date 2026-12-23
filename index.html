@@ -25,6 +25,47 @@
   <meta name="twitter:domain" content="Koki-Doi.github.io" />
   <link rel="canonical" href="https://Koki-Doi.github.io/WebNenga/" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <!-- ガチャ演出（ウマ娘パロディ）用: three.js / gsap を CDN から解決 -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+      "gsap": "https://cdn.jsdelivr.net/npm/gsap@3.12.5/index.js"
+    }
+  }
+  </script>
+  <!-- 年賀状のリンクで開かれたら、その瞬間に演出の読み込みと組み立てを裏で始める（js/gacha/gacha-engine.js）。
+       スタイルシートより後に置くと、その到着まで動き出さないので、ここに置く -->
+  <script>
+    if (/[#&]data=/.test(location.hash) && !new URLSearchParams(location.search).has('nogacha')) {
+      const { imports } = JSON.parse(document.querySelector('script[type="importmap"]').textContent);
+      // 部品はまとめて頼む。つながりを順にたどらせると、段の数だけ通信の往復を待つ（過不足は tests/gacha-preload.test.mjs が確かめる）
+      const list = (dir, names) => names.trim().split(/\s+/).map((name) => `${dir}${name}.js`);
+      const files = [
+        imports.three,
+        ...list(imports['three/addons/'], `
+          postprocessing/EffectComposer postprocessing/RenderPass postprocessing/UnrealBloomPass postprocessing/ShaderPass
+          postprocessing/Pass postprocessing/MaskPass shaders/CopyShader shaders/LuminosityHighPassShader geometries/RoundedBoxGeometry`),
+        ...list(new URL('.', imports.gsap), 'index gsap-core CSSPlugin'),
+        ...list('./js/', `
+          utils gacha/gacha-engine gacha/gacha-world gacha/gacha-phases gacha/gacha-ui gacha/gacha-state gacha/shared-card gacha/pace
+          gacha/frame-stats gacha/keyframes gacha/scene-kit gacha/flat-kit gacha/post-effects gacha/rehearse gacha/model-geometry
+          gacha/painter gacha/paintings gacha/paint-kit gacha/corridor-art gacha/crowd-art gacha/stadium-art gacha/sky-art gacha/gate-art
+          gacha/lamp-art gacha/title-art gacha/corridor-model gacha/corridor-camera gacha/fan-hand gacha/stadium-model gacha/crowd
+          gacha/race-ground gacha/race-layout gacha/gate-model gacha/lamp-model gacha/confetti gacha/lens-flare gacha/gacha-fx
+          gacha/speech-scene gacha/speech-layout gacha/result-scene gacha/result-layout`),
+      ];
+      // カードの表示に要る物を先に通す（fetchPriority）。先読みの指定が無い iOS 16 では、そのまま読み込む
+      const ahead = document.createElement('link').relList.supports('modulepreload');
+      for (const href of files) {
+        if (ahead) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', fetchPriority: 'low', href }));
+        else import(href).catch(() => {});
+      }
+      import('./js/gacha/painter.js').then(({ startPainting }) => startPainting()).catch(() => {});
+      import('./js/gacha/gacha-engine.js').then(({ prepare }) => prepare()).catch(() => {});
+    }
+  </script>
   <meta name="theme-color" content="#f2efe9" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%8D%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="nenga.css" />
@@ -58,16 +99,6 @@
   </style>
   <!-- 改行位置の差異を抑えるため同一フォントを読み込み（丸ゴ/筆文字はガチャ演出用） -->
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=M+PLUS+Rounded+1c:wght@700;800;900&family=Yuji+Boku&display=swap" rel="stylesheet">
-  <!-- ガチャ演出（ウマ娘パロディ）用: three.js / gsap を CDN から解決 -->
-  <script type="importmap">
-  {
-    "imports": {
-      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
-      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-      "gsap": "https://cdn.jsdelivr.net/npm/gsap@3.12.5/index.js"
-    }
-  }
-  </script>
   
   <!-- Google tag (gtag.js) -->
   <script>
@@ -238,19 +269,19 @@
           <div class="sample-wrap">
             <div class="sample-grid" id="sample-grid">
               <button type="button" class="sample" data-src="./images/background_sample1.png" aria-label="背景サンプル1を適用">
-                <img src="./images/background_sample1.png" alt="背景サンプル1">
+                <img loading="lazy" src="./images/background_sample1.png" alt="背景サンプル1">
               </button>
               <button type="button" class="sample" data-src="./images/background_sample2.png" aria-label="背景サンプル2を適用">
-                <img src="./images/background_sample2.png" alt="背景サンプル2">
+                <img loading="lazy" src="./images/background_sample2.png" alt="背景サンプル2">
               </button>
               <button type="button" class="sample" data-src="./images/background_sample3.png" aria-label="背景サンプル3を適用">
-                <img src="./images/background_sample3.png" alt="背景サンプル3">
+                <img loading="lazy" src="./images/background_sample3.png" alt="背景サンプル3">
               </button>
               <button type="button" class="sample" data-src="./images/background_sample4.png" aria-label="背景サンプル4を適用">
-                <img src="./images/background_sample4.png" alt="背景サンプル4">
+                <img loading="lazy" src="./images/background_sample4.png" alt="背景サンプル4">
               </button>
               <button type="button" class="sample" data-src="./images/background_sample5.png" aria-label="背景サンプル5を適用">
-                <img src="./images/background_sample5.png" alt="背景サンプル5">
+                <img loading="lazy" src="./images/background_sample5.png" alt="背景サンプル5">
               </button>
             </div>
             <div class="hint">サンプルをクリックで即適用／共有リンクにも反映されます。</div>

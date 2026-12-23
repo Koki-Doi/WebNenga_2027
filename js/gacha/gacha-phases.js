@@ -2,47 +2,38 @@
 // タイムラインは 年賀状2027/gacha-demo の原作準拠実装を単発ガチャ向けに短縮したもの
 import { state, GACHA } from './gacha-state.js';
 import {
-  W, setEnv, resetFx, setStartLamp, setGateCenterFlash, setRaceDim,
-  setGateRevealed, setGatesRevealed, ensureHagakiBack,
-  showHagaki, setHagakiSilhouette, resetHagakiPose,
+  W, setEnv, resetFx, mirrorStand, isReady, ensureHagakiBack, useSpareFace, prepareTitles, resultCamera,
+  showHagaki, resetHagakiPose, setHagakiBend, setHagakiSun,
 } from './gacha-world.js';
 import { UI } from './gacha-ui.js';
-import { corridorChase, CORRIDOR_TIMING } from './corridor-camera.js';
+import { setDoor } from './corridor-model.js';
+import { corridorShot, CORRIDOR_TIMING } from './corridor-camera.js';
 import {
-  sweepCamera, entryWhite, skyWhite, whipAmount, zoomAmount, SWEEP_HORIZON, SWEEP_VANISH, WHIP_TOWARD,
-  gateWideCamera, gatePassCamera, gateFlashAmount, gateWideLight, RACE_CAMERA_TIMING, GATE_PASS_TIMING,
+  sweepCamera, entryWhite, whipAmount, skyDazzle, WHIP_TOWARD, gateWideCamera, gateWideLight, RUSH_TOWARD,
+  gatePassCamera, sampleGatePass, lampCamera, launchShot, entranceShot, LAUNCH_AFTER, gateX, RACE_CAMERA_TIMING, GATE_PASS_TIMING, REFERENCE_FRAMES,
 } from './race-layout.js';
+import { SPEECH_TIMING } from './speech-layout.js';
+import { ENTRANCE_SECONDS, STAR_LAND } from './result-layout.js';
 
 const cs = () => W.camState;
-// ゲート表示番号は左から 10→1
-const GATE_N_X = (n) => (5.5 - n) * 1.45;
-const SSR_X = GATE_N_X(GACHA.ssrGate);
+const SSR_X = gateX(GACHA.ssrGate);
 
 function setCam(px, py, pz, lx, ly, lz, fov = 50, roll = 0) {
   Object.assign(cs(), { px, py, pz, lx, ly, lz, fov, roll });
 }
-// ハガキのはためき（frame フック内で毎フレーム呼ぶ）
-// ※ ヨー回転は「振り向き」に見えるため入れない。紙らしい微揺れのみ
-function flutter(t, k = 1) {
-  const p = W.hagakiPivot;
-  if (!p) return;
-  p.rotation.z = Math.sin(t * 3.8) * .09 * k;
-  p.rotation.x = Math.sin(t * 3.1 + .7) * .07 * k;
-  p.rotation.y = Math.sin(t * 2.2) * .04 * k;
-  p.position.y = Math.sin(t * 4.6) * .04 * k;
-}
-
+// その場面を映すのに要る、世界の段（gacha-world.js の initWorld）。書いていない場面は走路
+const STAGE = { fan: 'corridor', dash: 'corridor', doorOpen: 'corridor', speech: 'reveal', reveal: 'reveal' };
 export function makePhases() {
   const phases = [];
-  const P = (name, enter) => phases.push({ name, enter });
+  const P = (name, enter) => phases.push({ name, stage: STAGE[name] ?? 'race', enter });
 
   // ---- 0. 扇子カットイン「激熱ッ！」（廊下を背景に、3Dの紙扇+手を掲げる） ----
   P('fan', async (tk) => {
     resetFx();
     setEnv('corridor');
-    state.bloom = 0;
+    state.bloom = .12;
     showHagaki(false);
-    setCam(0, 1.6, 2.4, 0, 2.7, -13, 48);
+    setCam(0, 1.6, 2.4, 0, 2.25, -13, 48);
     const f = W.fan3d, fi = W.fan3dInner;
     f.visible = true;
     // 最終位置（視線中心の高さ）でカメラへ正対させてから、開始位置=画面下へ
@@ -54,6 +45,7 @@ export function makePhases() {
     if (tk.cancelled) return;
     // 見得切り: 起こしてから小刻みに扇ぐ。決めの瞬間だけ画面を小さく揺らす
     state.shake = .012;
+    tk.impact('fan');
     tk.tw(state, { shake: 0, duration: .3 });
     tk.tw(fi.rotation, { z: -.07, duration: .22, ease: 'power2.out' });
     await tk.tw(fi.rotation, { x: .06, duration: .12, yoyo: true, repeat: 2, ease: 'sine.inOut' });
@@ -65,119 +57,70 @@ export function makePhases() {
     f.visible = false;
   });
 
-  // ---- 1. 廊下: 年賀ハガキが扉へ遠ざかり、カメラは手前から見送る ----
+  // ---- 1–2. 廊下 → 扉（参考 0080–0112）----
+  // カメラ・年賀状・扉・光は corridor-camera.js の「0080 からの秒数」の関数で決まる。
+  // 2つのフェーズは同じひと続きの動きを時間で区切っているだけなので、設定はこの関数にまとめる
+  function corridorSetup() {
+    resetFx();
+    setEnv('corridor');
+    state.bloom = .24;
+    state.cardShadow = .55;   // 絨毯に落ちる影で、跳ねて走る高さを読ませる
+    showHagaki(true);
+  }
+  function corridorFrame(seconds) {
+    const { camera, card, door } = corridorShot(seconds);
+    Object.assign(cs(), camera);
+    W.hagaki.position.set(card.x, card.y, card.z);
+    // ※ ヨー回転は「振り向き」に見えるため入れない。左右と前後の傾きだけで走らせる
+    W.hagakiPivot.rotation.set(card.nod, 0, card.lean);
+    setHagakiBend(card.bend);
+    setDoor(W, door);
+    state.whiteFlat = door.white;
+  }
+  async function corridorRun(tk, from, to) {
+    const clock = { seconds: from };
+    state.frame = () => corridorFrame(clock.seconds);
+    state.frame();
+    await tk.tw(clock, { seconds: to, duration: to - from, ease: 'none' });
+    if (!tk.cancelled) corridorFrame(to);
+  }
+
+  // 手招きしてから扉へ走り、カメラは後ろから追う
   P('dash', async (tk) => {
-    resetFx();
-    setEnv('corridor');
-    state.bloom = .2;
-    showHagaki(true);
-    // 視線(ly)とほぼ同じ高さに置き、フレーム下端で切れないようにする
-    W.hagaki.position.set(corridorChase(0).cardX, 1.62, corridorChase(0).cardZ);
-    W.hagaki.rotation.set(0, 0, 0);
-    // 絨毯に落ちる影と、後ろへこぼれるきらめきで「飛んでいる」ことを見せる
-    state.cardShadow = .5;
+    corridorSetup();
     state.trail = 30;
-    const pr = { progress: 0 };
-    state.frame = (dt, t) => {
-      const shot = corridorChase(pr.progress);
-      Object.assign(cs(), shot.camera);
-      // 走って追う手持ちの揺れ。扉へ近づくほど収めて、開扉の構図を安定させる
-      const sway = 1 - pr.progress * .7;
-      cs().py += Math.sin(t * 11.5) * .026 * sway;
-      cs().roll = Math.sin(t * 5.75) * .011 * sway;
-      W.hagaki.position.x = shot.cardX;
-      W.hagaki.position.z = shot.cardZ;
-      state.radial = .012 + .028 * pr.progress * pr.progress;
-      flutter(t, 1);
-    };
-    state.frame(0, 0);
-    await tk.tw(pr, { progress: 1, duration: CORRIDOR_TIMING.chase, ease: 'none' });
+    await corridorRun(tk, 0, CORRIDOR_TIMING.chase);
   });
 
-  // ---- 2. 扉: 合わせ目が発光 → 扉が開いて光が溢れ、ハガキが飛び込む ----
+  // 右の取っ手を引いて扉を開け、隙間からあふれた光が画面を埋める
   P('doorOpen', async (tk) => {
-    resetFx();
-    setEnv('corridor');
-    showHagaki(true);
-    state.cardShadow = .45;
-    state.trail = 34;
-    state.whiteAt = [.5, .54];   // 白光は扉の合わせ目から広がる
-    W.hagaki.position.set(corridorChase(1).cardX, 1.62, -11.4);
-    // 年賀状は扉の軸上に着き、カメラは追走の速度を保って寄る。
-    Object.assign(cs(), corridorChase(1).camera);
-    state.frame = (dt, t) => { flutter(t, .55); };
-    // 合わせ目の光が強まる（予兆）
-    tk.tw(W.doorShoe.material, { opacity: .5, duration: CORRIDOR_TIMING.doorApproach, ease: 'power2.in' });
-    tk.tw(state, { bloom: .38, duration: CORRIDOR_TIMING.doorApproach });
-    tk.tw(W.hagaki.position, { y: 2.2, duration: CORRIDOR_TIMING.doorApproach, ease: 'power1.in' });
-    tk.tw(cs(), { pz: -7.5, ly: 3.55, duration: CORRIDOR_TIMING.doorApproach, ease: 'none' });
-    // 105枚目に開き始め、110枚目まで0.5秒かけて開き切る。
-    tk.tw(W.doorL.rotation, { y: -1.05, duration: CORRIDOR_TIMING.doorSwing,
-      delay: CORRIDOR_TIMING.doorSwingDelay, ease: 'power2.inOut' });
-    tk.tw(W.doorR.rotation, { y: 1.05, duration: CORRIDOR_TIMING.doorSwing,
-      delay: CORRIDOR_TIMING.doorSwingDelay, ease: 'power2.inOut' });
-    await tk.wait(CORRIDOR_TIMING.doorApproach);
-    if (tk.cancelled) return;
-    // 扉が開く！（手前へ観音開き）
-    const fx = W.doorFx;
-    tk.tw(W.doorShoe.material, { opacity: 0, duration: .14, delay: .06 });
-    tk.tw(W.doorInner.material, { opacity: .8, duration: CORRIDOR_TIMING.doorOpen, ease: 'power2.in' });
-    fx.slit.material.opacity = 1;
-    tk.tw(fx.slit.scale, { x: 2.0, y: 1.12, duration: CORRIDOR_TIMING.doorOpen, ease: 'power3.in' });
-    tk.tw(fx.glow.material, { opacity: .6, duration: CORRIDOR_TIMING.doorOpen, ease: 'power2.in' });
-    tk.tw(fx.glow.scale, { x: 4.0, y: 4.0, z: 4.0, duration: CORRIDOR_TIMING.doorOpen, ease: 'power3.in' });
-    // 合わせ目から放射状の光条が噴き出し、扉の面も光を受けて白く飛ぶ（参考0106）
-    tk.tw(fx.rays.material, { opacity: .9, duration: .1 });
-    tk.tw(fx.rays.scale, { x: 14, y: 14, duration: CORRIDOR_TIMING.doorOpen, ease: 'power2.out' });
-    tk.tw(fx.rays.rotation, { z: .3, duration: CORRIDOR_TIMING.doorOpen + CORRIDOR_TIMING.whiteHold, ease: 'none' });
-    for (const mat of W.doorMats) {
-      tk.tw(mat.color, { r: 2.0, g: 1.5, b: 1.4, duration: CORRIDOR_TIMING.doorOpen, ease: 'power2.in' });
-    }
-    tk.tw(fx.ring.material, { opacity: .55, duration: .16, delay: .04 });
-    tk.tw(fx.ring.scale, { x: 7.5, y: 7.5, z: 7.5, duration: .16, ease: 'power2.in', delay: .04 });
-    tk.tw(state, { bloom: .6, duration: CORRIDOR_TIMING.doorOpen, ease: 'power2.in' });
-    tk.tw(state, { shake: .014, duration: .15 });
-    // ハガキは光へ吸い込まれる（手前開きの扉が十分開いてから隙間を抜ける）
-    tk.tw(W.hagaki.position, { z: -12.4, y: 2.45, duration: .28, delay: .12, ease: 'power2.in' });
-    tk.tw(W.hagaki.scale, { x: .75, y: .75, z: .75, duration: .28, delay: .12, ease: 'power2.in' });
-    tk.tw(cs(), { pz: -8.4, ly: 3.6, duration: CORRIDOR_TIMING.doorOpen, ease: 'none' });
-    tk.tw(state, { whiteout: 1, duration: CORRIDOR_TIMING.doorOpen, ease: 'power2.in' });
-    await tk.wait(CORRIDOR_TIMING.doorOpen);
-    if (tk.cancelled) return;
-    state.whiteout = 1;
-    await tk.wait(CORRIDOR_TIMING.whiteHold);
+    corridorSetup();
+    state.trail = 20;
+    tk.wait(CORRIDOR_TIMING.impact).then(() => { if (!tk.cancelled) tk.impact('door'); });
+    await corridorRun(tk, CORRIDOR_TIMING.chase, CORRIDOR_TIMING.chase + CORRIDOR_TIMING.door);
   });
 
-  // ---- 3–5. 観客席 → 振り向き → 走路 → 白光（参考 0113–0137）----
-  // カメラ・光・ブラーは race-layout.js の「0112 からの秒数」の関数で決まる。3つのフェーズは同じ
+  // ---- 3–4. 観客席 → 振り向き → 走路（参考 0113–0134）----
+  // カメラ・白・ブラーは race-layout.js の「0112 からの秒数」の関数で決まる。2つのフェーズは同じ
   // ひと続きの動きを時間で区切っているだけなので、設定はこの関数にまとめる
   const CROWD_END = RACE_CAMERA_TIMING.crowd;
   const COURSE_END = CROWD_END + RACE_CAMERA_TIMING.course;
-  const CUT = COURSE_END + RACE_CAMERA_TIMING.flash + RACE_CAMERA_TIMING.hold;
   function sweepShot(seconds) {
-    const cam = sweepCamera(seconds);
-    Object.assign(cs(), cam);
+    Object.assign(cs(), sweepCamera(seconds));
     state.whiteFlat = entryWhite(seconds);
-    state.skyWhite = skyWhite(seconds);
-    state.horizonAt = SWEEP_HORIZON;
-    // 振り向きは横へ流れるブラー、白光は消失点へ突っ込むブラー（時間が重ならないので中心を切り替える）
-    const whip = whipAmount(seconds), zoom = zoomAmount(seconds);
-    state.blurAt = whip > .001 ? WHIP_TOWARD : SWEEP_VANISH;
-    state.radial = whip > .001 ? .034 * whip : .012 + .1 * zoom;
-    state.after = .12 + .3 * whip;
-    state.bloom = .62 + .1 * zoom;
-    // 望遠で寄っている間もペンライトの見かけの大きさを保つ（そのままだと巨大な光球になる）
-    const scale = Math.tan(cam.fov * Math.PI / 360) / Math.tan(54 * Math.PI / 360);
-    for (const lights of W.penlights) lights.pts.material.size = lights.baseSize * scale;
+    state.blurAt = WHIP_TOWARD;
+    state.radial = .046 * whipAmount(seconds);
+    // 空へ向いた直後は、空と、その光を受ける屋根裏だけが眩しい
+    const dazzle = skyDazzle(seconds);
+    W.setSkyDazzle(dazzle * .72);
+    W.standRoof.material.color.setScalar(1 + dazzle * 1.3);
   }
   function sweepSetup() {
     resetFx();
     setEnv('race');
+    W.setRaceLook('course');
     showHagaki(false);
-    // 途中で明るさが変わらないよう、3フェーズとも同じ照明にする
-    W.amb.intensity = .82; W.amb.color.set(0xe7f2ff);
-    W.key.intensity = 1.08;
-    for (const p of W.penlights) p.set(true);
+    state.bloom = .16;
     W.confetti.set(true);
   }
   async function sweepRun(tk, from, to) {
@@ -188,10 +131,10 @@ export function makePhases() {
     if (!tk.cancelled) sweepShot(to);   // トゥイーン完了と描画の順序に依らず、終点の画を確定させる
   }
 
-  // 観客席を正面から捉え、右へ速く横移動する
+  // 観客席を正面から捉え、右へ速く横移動する。紙吹雪は客席の手前に、少なく大きく
   P('crowd', async (tk) => {
     sweepSetup();
-    W.confetti.place({ x: 13, y: 8, z: 38 }, { x: 7, y: 6, z: 26 });
+    W.confetti.place({ x: 47, y: 9, z: 66 }, { x: 5, y: 9, z: 26 }, { count: 96, scale: [.34, .82] });
     await sweepRun(tk, 0, CROWD_END);
   });
 
@@ -199,304 +142,262 @@ export function makePhases() {
   P('sky', async (tk) => {
     sweepSetup();
     // 紙吹雪の置き直しは、振り向きのブラーが最も強い瞬間に重なる
-    W.confetti.place({ x: 2, y: 8, z: 62 }, { x: 20, y: 6, z: 34 });
+    W.confetti.place({ x: 0, y: 8.5, z: 90 }, { x: 8, y: 8.5, z: 18 }, { count: 520, scale: [.045, .25], near: 1.6 });
     await sweepRun(tk, CROWD_END, COURSE_END);
   });
 
-  // 空が白く飛ぶ。芝は見せたまま前へ突っ込み、その芝の連続でゲート全景へ切り替える
-  P('whiteflash', async (tk) => {
-    sweepSetup();
-    await sweepRun(tk, COURSE_END, CUT);
-  });
-
-  // ---- 6. スタートゲート全景（逆光・もや・レンズフレア / 参考0139–0156） ----
-  P('gateWide', async (tk) => {
+  // ---- 5–6. 白い光の中をゲートへ突っ込み、逆光のスタートゲート全景で止まる（参考 0135–0158）----
+  function wideShot(seconds) {
+    Object.assign(cs(), gateWideCamera(seconds));
+    const { veil, edge, spill, glow, gain, core, blur, ghost, sun, drift } = gateWideLight(seconds);
+    state.skyWhite = veil; state.horizonAt = edge; state.glare = spill;
+    state.dazzle = [gain, core];
+    state.flare = [ghost, drift];
+    state.radial = blur;
+    W.setSkyDazzle(glow, [1, 1, 1]);
+    W.setSunshine(sun);
+    // 突っ込むあいだの芝は、地平までかすまず、枯れた色のむらが流れる
+    W.setTurf(glow > .5 ? { mist: 1e6, dry: 1 } : { dry: .12 });
+  }
+  function wideSetup() {
     resetFx();
     setEnv('race');
+    W.setRaceLook('wide');
+    W.setGateHaze(1);
     showHagaki(false);
-    for (const p of W.penlights) p.set(true);
     // 全景ではまだ正体を見せない。全房とも鉄色で、色が付くのは横パンで光った瞬間
-    setGatesRevealed(false);
-    state.bloom = .5;
-    state.flare = 1;
-    W.gateHaze.visible = true;
-    W.confetti.place({ x: 0, y: 8, z: 14 }, { x: 16, y: 6, z: 22 });
+    for (const go of W.gateObjs) W.revealGate(go, false);
+    W.signGlints.mesh.visible = true;
+    state.blurAt = RUSH_TOWARD;
+    state.bloom = .12;
+  }
+  async function wideRun(tk, from, to) {
+    const clock = { seconds: from };
+    state.frame = () => wideShot(clock.seconds);
+    state.frame();
+    await tk.tw(clock, { seconds: to, duration: to - from, ease: 'none' });
+    if (!tk.cancelled) wideShot(to);
+  }
+  P('whiteflash', async (tk) => {
+    wideSetup();
+    await wideRun(tk, 0, RACE_CAMERA_TIMING.rush);
+  });
+  P('gateWide', async (tk) => {
+    wideSetup();
+    W.confetti.place({ x: 0, y: 5.5, z: 1.2 }, { x: 8, y: 6.4, z: 5.2 }, { count: 280, scale: [.06, .24], near: .9 });
     W.confetti.set(true);
-    // 9:16 では横画角が狭い: 全ゲート幅14.8が押し込み終端でも収まる距離を保つ
-    const pr = { progress: 0 };
-    Object.assign(cs(), gateWideCamera(0));
-    // 直前のカットから芝がつながって見えるよう、空の白と消失点へのブラーを引き継いで始める。
-    // 白が引くとき、地平線（ゲートの足元）に沿って横一文字の光が残る（参考0138）
-    state.skyWhite = 1;
-    state.horizonAt = SWEEP_HORIZON;
-    state.blurAt = SWEEP_VANISH;
-    state.radial = .1;
-    tk.tw(state, { radial: 0, duration: .5, ease: 'power2.out' });
-    state.frame = (dt, t) => {
-      Object.assign(cs(), gateWideCamera(pr.progress));
-      state.skyWhite = gateWideLight(pr.progress);
-    };
-    state.frame(0, 0);
-    await tk.tw(pr, { progress: 1, duration: RACE_CAMERA_TIMING.wide, ease: 'none' });
+    await wideRun(tk, RACE_CAMERA_TIMING.rush, RACE_CAMERA_TIMING.rush + RACE_CAMERA_TIMING.wide);
   });
 
-  // ---- 7. ゲート横舐めパン（右の1番=金 → 左の10番=虹。房が中央へ来るたび光の粒があふれる） ----
+  // ---- 7. 扉の前を横切る（参考 0158–0221: 右の1番=金 → 左の10番=虹） ----
   P('gatePass', async (tk) => {
     resetFx();
-    setSil(false);
     setEnv('race');
     showHagaki(false);
-    W.raceRails.visible = false; // 柵は走路全景に残し、ゲートの寄りカットからだけ外す。
-    for (const p of W.penlights) p.set(true);
-    // 冒頭は全房とも鉄色。房が中央へ来て光の粒があふれた瞬間に、金・虹の正体が現れる
-    setGatesRevealed(false);
-    const ssrGate = W.gateObjs.find((o) => o.isSSR);
-    state.bloom = .4;
-    W.confetti.place({ x: 0, y: 7, z: -2 }, { x: 16, y: 5, z: 6 });
+    // 冒頭は全房とも鉄色。扉が光った瞬間に、金・虹の正体が現れる
+    for (const go of W.gateObjs) W.revealGate(go, false);
+    W.signGlints.mesh.visible = true;
+    state.bloom = .26;
+    W.confetti.place({ x: 0, y: 4.6, z: -2.9 }, { x: 10, y: 3.2, z: 1.7 }, { count: 260, scale: [.07, .16], near: 1.1, level: 1.35, halo: 2.6 });
     W.confetti.set(true);
-    W.sparkles.set(true);
-    const pr = { progress: 0 };
-    const flashed = new Set();
-    // 横パンは1番の正面から始まる。カット直後から光っていると「鉄色→金」の変化が見えないので、
-    // 1番だけは時間で光らせる（まず鉄色を見せ、少し置いて光の粒があふれ、その中で金に変わる）
-    const smooth = (x) => { const k = Math.max(0, Math.min(1, x)); return k * k * (3 - 2 * k); };
-    const firstPulse = (s) => smooth((s - .12) / .16) * (1 - smooth((s - .5) / .3));
-    let elapsed = 0;
-    const amountOf = (n) => (n === 1 ? firstPulse(elapsed) : gateFlashAmount(pr.progress, n));
-    state.frame = (dt, t) => {
-      elapsed += dt;
-      // 扉+番号プレートが1房まるごと入る距離で横パン（格子のドアップにしない）
-      const shot = gatePassCamera(pr.progress);
-      Object.assign(cs(), shot);
-      setGateCenterFlash(pr.progress, t, amountOf);
+    // カメラ、発光、触覚は同じ時計で進め、描画負荷で1番だけが遅れないようにする。
+    const clock = { seconds: 0 };
+    let previous = 0;
+    state.frame = () => {
+      const { revealed, impact, flashOf } = sampleGatePass(previous, clock.seconds);
+      previous = clock.seconds;
+      Object.assign(cs(), gatePassCamera(clock.seconds));
+      state.gateLight = (index) => flashOf(W.gateObjs[index].n, W.gateObjs[index].kind);
+      // 紙吹雪は横切り始めに多く、2番を過ぎるころにはまばらになる
+      W.confetti.thin(clock.seconds < 1.1 ? 1 : Math.max(.16, 1 - (clock.seconds - 1.1) * .9));
       for (const go of W.gateObjs) {
-        if (go.glow) go.glow.material.opacity = go.isSSR
-          ? .44 + Math.sin(t * 5) * .08
-          : .28 + Math.sin(t * 5 + go.x * 2) * .08;
-        if (!flashed.has(go.n) && amountOf(go.n) > .5) {
-          flashed.add(go.n);
-          setGateRevealed(go, true);   // 光の粒が扉を覆っている間に色を切り替える
-        }
+        if (!go.revealed && go.n <= revealed) W.revealGate(go);
+        if (go.n === impact) tk.impact(go.isSSR ? 'rainbow' : 'gate');
       }
-      // 虹の房の光柱と艶も、正体が現れてから
-      const ssrShown = ssrGate.revealed ? 1 : 0;
-      if (W.ssrPillar) W.ssrPillar.material.opacity = ssrShown * (.08 + Math.sin(t * 3) * .04);
-      if (W.ssrSheen) W.ssrSheen.material.opacity = ssrShown * (.1 + Math.sin(t * 2.6) * .05);
-      state.bloom = .4 + .14 * gateFlashAmount(pr.progress, GACHA.ssrGate);
     };
-    state.frame(0, 0);
-    await tk.wait(GATE_PASS_TIMING.settle);
-    if (tk.cancelled) return;
-    await tk.tw(pr, { progress: 1, duration: GATE_PASS_TIMING.pan, ease: 'none' });
+    state.frame();
+    const duration = GATE_PASS_TIMING.settle + GATE_PASS_TIMING.pan;
+    await tk.tw(clock, { seconds: duration, duration, ease: 'none' });
   });
 
-  // ---- 8. スタートランプ（消灯 → 赤点灯 / 参考0226–0235: 見上げの寄り） ----
+  // ---- 8. 発走灯が赤く点く（参考 0222–0236） ----
+  // 点くのは一瞬。カメラは動かさず、画角だけをゆっくり狭める
+  const LAMP_LIT = (REFERENCE_FRAMES.lampLit - REFERENCE_FRAMES.lamp) / 10;
+  const LAMP_END = (REFERENCE_FRAMES.goldGate - REFERENCE_FRAMES.lamp) / 10;
   P('lamp', async (tk) => {
     resetFx();
-    setEnv('race');
+    setEnv('lamp');
     showHagaki(false);
-    W.raceRails.visible = false;
-    for (const p of W.penlights) p.set(true);
-    state.bloom = .45;
-    const L = W.lampPos;
-    // 低い位置から見上げ、背景を空と雲にする。盤の下に白い切妻屋根が入る距離。
-    // 太陽(-Z右上)が画角へ入ると盤面が逆光で潰れるので、右手前から左上を見上げる
-    setCam(L.x + .85, L.y - 1.45, L.z + 2.9, L.x - .1, L.y + .12, L.z - .4, 40, .03);
-    tk.tw(cs(), { pz: L.z + 2.7, duration: .6, ease: 'none' });    // 点灯を待つ間のにじり寄り
-    await tk.wait(.6);
-    if (tk.cancelled) return;
-    setStartLamp(true);
-    state.bloom = .85;
-    await Promise.all([
-      tk.tw(cs(), { fov: 36, duration: .12, ease: 'power3.out' }),
-      tk.tw(state, { shake: .012, duration: .1 }),
-    ]);
-    tk.tw(state, { shake: 0, duration: .4 });
-    tk.tw(state, { bloom: .7, duration: .6 });
-    await tk.wait(.78);
+    state.bloom = .1;
+    const clock = { seconds: 0 };
+    state.frame = () => {
+      Object.assign(cs(), lampCamera(clock.seconds));
+      const age = clock.seconds - LAMP_LIT;
+      W.lightLamp(age < 0 ? 0 : 1 + .5 * Math.max(0, 1 - age / .16));
+    };
+    state.frame();
+    tk.wait(LAMP_LIT).then(() => { if (!tk.cancelled) tk.impact('lamp'); });
+    await tk.tw(clock, { seconds: LAMP_END, duration: LAMP_END, ease: 'none' });
   });
 
-  // ---- 9. 虹ゲートの中のシルエット（参考0238–0242: 周囲を落として扉だけを光らせる） ----
+  // ---- 9–10. 虹ゲートの寄り → 発走（参考 0237–0253）----
+  // カメラ・年賀状・扉・光は race-layout.js の「0237 からの秒数」の関数で決まる。2つのフェーズは同じ
+  // ひと続きの動きを時間で区切っているだけなので、設定はこの関数にまとめる
+  const LAUNCH_END = 1.1;
+  function launchSetup() {
+    resetFx();
+    setEnv('race');
+    W.setRaceLook('launch');
+    mirrorStand(SSR_X);
+    W.setGateClose(true);
+    showHagaki(true);
+    // 房に合わせた大きさ。上の窓と下のアーチの両方から、影の輪郭が読める
+    W.hagaki.scale.setScalar(1.06);
+    // 実物の年賀状を影にするので、この房に置いた待機用の影絵は外す
+    W.gateObjs.find((o) => o.isSSR).shadow.visible = false;
+    W.launchConfetti.place({ x: 1.2, y: 2.3, z: -2.8 }, { x: 4.2, y: 2.5, z: 4.6 }, { scale: [.05, .11], near: 1.6, halo: .8, follow: true });
+    W.launchConfetti.set(true);
+    state.bloom = .16;
+    state.cardShadow = 1.5;
+  }
+  function launchFrame(seconds) {
+    const { camera, card, far, door, sun, shade, blur, toward, dazzle, turf, confetti } = launchShot(seconds, SSR_X);
+    Object.assign(cs(), camera);
+    W.hagaki.position.set(card.x, card.y, card.z);
+    // 年賀状はいつもカメラへ正対する。向きが変わって見えるのは背景だけ
+    W.hagaki.rotation.y = card.turn;
+    // 待つあいだは、呼吸ほどに揺れる
+    const calm = Math.max(0, 1 - Math.max(0, seconds - LAUNCH_AFTER + .2) / .2);
+    W.hagakiPivot.rotation.set(card.nod, 0, card.lean + Math.sin(seconds * 5.2) * .016 * calm);
+    setHagakiBend(card.bend);
+    setHagakiSun(sun, shade);
+    const go = W.gateObjs.find((o) => o.isSSR);
+    go.doors[0].rotation.y = -Math.PI / 2 * door; go.doors[1].rotation.y = Math.PI / 2 * door;
+    W.setGateClose(true, far);
+    state.radial = blur; state.blurAt = toward;
+    // 日陰の房を写しているあいだは、窓の外の空が眩しい
+    W.setSkyDazzle(dazzle, [.11, .42, .03]);
+    W.setLaunchTurf(turf, far);
+    W.launchConfetti.thin(confetti);
+  }
+  async function launchRun(tk, from, to) {
+    const clock = { seconds: from };
+    state.frame = () => launchFrame(clock.seconds);
+    state.frame();
+    await tk.tw(clock, { seconds: to, duration: to - from, ease: 'none' });
+  }
+
+  // 閉じた扉の向こうに、出走を待つ影が見える
   P('goldGate', async (tk) => {
-    resetFx({ lampLit: true });
-    setEnv('race');
-    showHagaki(true);
-    for (const p of W.penlights) p.set(true);
-    const go = W.gateObjs.find((o) => o.isSSR);
-    // ゲート房の内側（格子扉 z-4.5 の奥）に立たせる。出走前なので回転はさせない。
-    // 上の格子窓と下アーチの格子窓の両方から影が読める高さ
-    W.hagaki.position.set(SSR_X, 1.5, -5.0);
-    W.hagaki.rotation.set(0, 0, 0);
-    // 実物のハガキを影にするので、房に置いた待機用の影絵は外す
-    go.shadow.visible = false;
-    // 暗転クローズアップでは足元ミスト・端のウイング柵・ライト無視で白く光る屋根裏が
-    // 変な影/まだら/白帯に見えるため隠す（resetFx が戻す）
-    W.gateMist.visible = false;
-    W.gateWings.visible = false;
-    W.standRoofUnder.visible = false;
-    // 色は linear 空間: 0.05 でも sRGB では 26% グレーに見えるため大きく絞る
-    setHagakiSilhouette(true, .008);
-    W.key.intensity = 0;
-    W.amb.intensity = .035;
-    // 無照明の空・雲・芝も落とし、虹の扉と逆光だけを残す
-    setRaceDim(.34);
-    state.bloom = .34;
-    setCam(SSR_X, .95, .6, SSR_X, 1.55, -4.5, 46);
-    state.frame = (dt, t) => {
-      const p = .6 + Math.sin(t * 5.2) * .1;
-      if (go.glow) { go.glow.material.opacity = p; go.glow.scale.setScalar(4 + Math.sin(t * 5.2) * .25); }
-      go.shadowGlow.material.opacity = .8 + Math.sin(t * 5.2 + 1) * .1;
-      // 影の真後ろを白く飛ばし、格子越しに黒い輪郭を読ませる
-      W.ssrBacklight.material.opacity = .82 + Math.sin(t * 5.2) * .12;
-      if (W.ssrSheen) W.ssrSheen.material.opacity = .05 + Math.sin(t * 3.4) * .03;
-      // 静かに佇む影（呼吸程度の傾きのみ）
-      W.hagakiPivot.rotation.z = Math.sin(t * 2.2) * .03;
-    };
-    // 縦画面は水平画角が狭い（垂直spanの9/16）ため、扉2枚(幅1.2)が
-    // 収まる距離+広めのfovで止める（近づきすぎると左右が見切れる）
-    await Promise.all([
-      tk.tw(cs(), { pz: -.4, ly: 1.5, fov: 42, duration: .6, ease: 'power2.inOut' }),
-      tk.tw(state, { bloom: .46, duration: .6 }),
-    ]);
+    launchSetup();
+    await launchRun(tk, 0, LAUNCH_AFTER);
   });
 
-  // ---- 10. ゲートが開いて発走！（ハガキが疾走） ----
+  // 扉が開いて発走！ 房の中から飛び出し、引いた画を駆け抜けて、レンズへ飛び込む
   P('run', async (tk) => {
-    resetFx({ lampLit: true });
-    setEnv('race');
-    showHagaki(true);
-    // 発走する実カードと重ならないよう、待機用の影は開扉直前に消す。
-    for (const o of W.gateObjs) {
-      if (o.shadow) o.shadow.visible = false;
-      if (o.shadowGlow) o.shadowGlow.visible = false;
-    }
-    for (const p of W.penlights) p.set(true);
-    // ゲート房の内側から発走する（扉が開くのと同時に飛び出す）
-    W.hagaki.position.set(SSR_X, 1.25, -5.0);
-    const go = W.gateObjs.find((o) => o.isSSR);
-    const ssrIndex = W.gateObjs.indexOf(go);
-    // ゲート扉の開閉は90°まで（実物と同じ直角ストップ）
-    for (const o of W.gateObjs) {
-      const d = o === go ? 0 : .05;
-      tk.tw(o.doors[0].rotation, { y: -Math.PI / 2, duration: .28, ease: 'power3.out', delay: d });
-      tk.tw(o.doors[1].rotation, { y: Math.PI / 2, duration: .28, ease: 'power3.out', delay: d });
-    }
-    // 開扉の瞬間、虹の房から光の粒が弾ける
-    const pop = { v: 1 };
-    state.burst = (i) => (i === ssrIndex ? pop.v : 0);
-    tk.tw(pop, { v: 0, duration: .5, ease: 'power2.out' });
-    UI.flash(.1, .35);
-    // 白いハガキは残像が蓄積しやすいので露出は控えめに
-    state.after = .55;
-    state.radial = .05;
-    state.bloom = .42;
-    // 芝に落ちる影・きらめきの尾・消失点へ流れるスピード線で速度を見せる
-    state.cardShadow = .5;
-    state.trail = 70;
-    tk.tw(state, { streak: 1, duration: .5, ease: 'power2.in' });
-    // 沿道を流れる紙吹雪（手前を高速で通過して速度感を出す / カメラ軸は外してレンズ直撃を避ける）
-    W.confetti.place({ x: SSR_X - 1.5, y: 8, z: 15 }, { x: 5.5, y: 6, z: 30 });
-    W.confetti.set(true);
-    // 加速に合わせて広角化+引き+放射ブラー強化（寄りで詰めず、流れる背景で疾走感を出す）
-    const spd = { fov: 50, back: 3.0, rad: .045 };
-    tk.tw(spd, { fov: 64, back: 4.0, rad: .085, duration: 1.1, ease: 'power2.in' });
-    state.frame = (dt, t) => {
-      const z = W.hagaki.position.z;
-      // 振り向きに見えるヨー回転はせず、疾走の煽り揺れのみ
-      W.hagakiPivot.rotation.z = Math.sin(t * 7) * .12;
-      W.hagakiPivot.rotation.x = Math.sin(t * 9 + .5) * .08;
-      // 出走直後のローアングル追走ワンカットで最後まで通す
-      // （似たアングルの切り替えを挟むと同じカットが2回に見えるため）
-      setCam(
-        SSR_X + 1.3 + Math.sin(t * 31) * .04, .55 + Math.sin(t * 41) * .03, z + spd.back,
-        SSR_X - .3, 1.15, z - 1.2, spd.fov
-      );
-      state.radial = spd.rad;
-      state.bloom = .4;
-    };
-    await tk.tw(W.hagaki.position, { z: 25, duration: 1.1, ease: 'power2.in' });
+    launchSetup();
+    tk.impact('launch');
+    await launchRun(tk, LAUNCH_AFTER, LAUNCH_AFTER + LAUNCH_END);
     if (tk.cancelled) return;
-    await UI.flash(.14, .6);
+    // 白く飛ぶあいだも、動きは止めない
+    launchRun(tk, LAUNCH_AFTER + LAUNCH_END, LAUNCH_AFTER + LAUNCH_END + .16);
+    await UI.flash(.14, .16);     // 白が明けてすぐ、セリフ画面の閃光が走る
   });
 
-  // ---- 11. セリフ（パステル画面） ----
+  // ---- 11. セリフ（参考 0728–0798） ----
+  // 虹色の地に閃光が走り、文字が焼き付く。タップ（または時間切れ）で、光り物が舞い上がって白く飛ぶ
   P('speech', async (tk) => {
     resetFx();
-    setEnv('none');
+    setEnv('speech');
     showHagaki(false);
+    prepareTitles();
+    const clock = { seconds: 0, exit: 0 };
+    state.frame = (dt) => { clock.seconds += dt; W.speech.update(clock.seconds, clock.exit); };
+    state.frame(0);
     UI.showSpeech();
-    // 挨拶面の撮影(html2canvas)は主スレッドを数百ms使う。3Dの動きが無いこの画面で、
-    // セリフの登場アニメが走り出してから始める（確定画面はこの完了を待つ）
-    tk.wait(.7).then(() => {
-      if (tk.cancelled) return;
-      UI.prelayout('gc-reveal-ui');   // 確定画面の文字組みも、止まっているこの間に済ませる
-      ensureHagakiBack();
-    });
-    for (const line of GACHA.speechLines) {
-      if (tk.cancelled) break;
-      await UI.animateSpeech(line, tk);
-      if (tk.cancelled) break;
-      const how = await tk.tap(3.0);
-      if (tk.cancelled) break;
-      if (how === 'tap') state.speechTaps++; else state.speechAuto++;
-    }
+    // 挨拶面の撮影は主スレッドを使う。文字が焼き付いて動きが緩んでから始める（確定画面はこの完了を待つ）
+    tk.wait(.9).then(() => { if (!tk.cancelled) ensureHagakiBack(); });
+    const how = await tk.tap(SPEECH_TIMING.tap);
     if (tk.cancelled) return;
-    UI.hideSpeech();
+    if (how === 'tap') state.speechTaps++; else state.speechAuto++;
+    UI.hint(false);
+    await tk.tw(clock, { exit: 1, duration: SPEECH_TIMING.exit, ease: 'none' });
   });
 
-  // ---- 13. SSR確定: 年賀状（裏面）がカラーで登場 ----
+  // ---- 12. ★3確定（参考 0929–0938・0903–0926） ----
+  // 年賀状の挨拶面が芝の上へ跳んできて、カメラの前で止まる。その瞬間、閃光とともに虹色の名前の帯が走る
   P('reveal', async (tk) => {
     resetFx();
-    setEnv('reveal');
-    // 最終結果は実カードの色を優先し、演出用の彩度・暖色・ビネット補正を外す。
-    W.renderer.toneMappingExposure = 1;
-    W.gradePass.uniforms.grade.value = 0;
-    W.revealBgPastel.visible = false;
-    W.revealBgSky.visible = true;
     // 挨拶面の画像ができるまではカードを出さない（SKIP直後など、まだ撮れていない場合がある）。
     // 予備の手描きを一瞬見せてから差し替わると、レイアウトが跳ねて見えるため
     showHagaki(false);
-    state.bloom = .04;
-    setCam(0, 1.3, 3.4, 0, 1.2, 0, 38);
-    await Promise.race([ensureHagakiBack(), tk.wait(4)]);
+    setEnv('reveal');
+    prepareTitles();
+    const clock = { seconds: -9, time: 0 };
+    const still = (dt = 0) => { clock.time += dt; W.result.update(clock.seconds, clock.time); };
+    state.frame = still;
+    still();
+    await Promise.race([ensureHagakiBack(), tk.wait(4).then(() => tk.cancelled || useSpareFace(1))]);
     if (tk.cancelled) return;
+
+    // 挨拶面をカメラへ向ける。裏返しなので、前後と左右の傾きも逆になる
+    const pose = ({ x, y, z, turn, lean, nod, bend }) => {
+      W.hagaki.position.set(x, y, z);
+      W.hagaki.rotation.y = turn + Math.PI;
+      W.hagakiPivot.rotation.set(-nod, 0, -lean);
+      setHagakiBend(-bend);
+    };
+    const enter = { seconds: 0 }, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (isReady('race') && !calm) {
+      launchSetup();
+      W.setGateClose(true, 1); W.setLaunchTurf(1, 1);
+      W.hagaki.scale.setScalar(1);
+      for (const [i, door] of W.gateObjs.find((o) => o.isSSR).doors.entries()) door.rotation.y = Math.PI / 2 * (i ? 1 : -1);
+      state.bloom = .04;
+      state.frame = () => {
+        const { camera, card, blur, toward, white } = entranceShot(enter.seconds, SSR_X);
+        Object.assign(cs(), camera);
+        pose(card);
+        state.radial = blur; state.blurAt = toward; state.whiteFlat = white;
+      };
+    } else {
+      // 走路の準備が済む前に SKIP されたら、確定画面の背景の前へ直接飛び込む（動きを減らす設定では、飛び込みも省く）
+      showHagaki(!calm);
+      Object.assign(cs(), resultCamera(1.5));
+      state.frame = (dt) => {
+        const { card } = entranceShot(enter.seconds, 0), far = 1 - enter.seconds / ENTRANCE_SECONDS;
+        pose({ ...card, x: 0, y: card.y - .1, z: -7 * far * far, turn: 0, nod: 0 });
+        still(dt);
+      };
+    }
+    state.frame(0);
+    await tk.tw(enter, { seconds: ENTRANCE_SECONDS, duration: ENTRANCE_SECONDS, ease: 'none' });
+    if (tk.cancelled) return;
+
+    // 閃光に隠して、背景を静かな画へ切り替える。年賀状は止めておく（細い線がちらつかないように）
+    resetFx();
+    setEnv('reveal');
+    resetHagakiPose();
     showHagaki(true);
-    setHagakiSilhouette(false);
-    // 裏面（挨拶面）をカメラへ向ける
-    W.hagaki.position.set(0, 1.32, 0);
-    W.hagaki.rotation.set(0, Math.PI, 0);
-    // 白地の年賀状が主役なので露出は絞る
-    state.bloom = .04;
-    W.revealSpark.set(true);
-    W.revealSun.material.opacity = .18;
-    W.revealSunCross.material.opacity = .1;
-    // ハガキ全体（高さ1.48）が名前帯の上に収まる距離で止める。
-    // 視線をやや下(1.2)に置いてカードを画面上寄りに配置
-    setCam(0, 1.3, 3.4, 0, 1.2, 0, 38);
-    UI.showRevealLabels(tk);
-    // 登場: 小さく傾いた状態から弾むように収まり、背後で光輪が広がる（振り向きに見えるヨー回転はしない）
-    W.hagaki.scale.setScalar(.5);
-    W.hagakiPivot.rotation.z = -.2;
-    tk.tw(W.hagaki.scale, { x: 1, y: 1, z: 1, duration: .5, ease: 'back.out(1.8)' });
-    tk.tw(W.hagakiPivot.rotation, { z: 0, duration: .6, ease: 'back.out(2.2)' });
-    W.revealRing.material.opacity = .85;
-    tk.tw(W.revealRing.scale, { x: 8, y: 8, z: 8, duration: .65, ease: 'power2.out' });
-    tk.tw(W.revealRing.material, { opacity: 0, duration: .65, ease: 'power2.in' });
-    tk.tw(W.revealRays.material, { opacity: .42, duration: .6, ease: 'power2.out' });
-    // 最終カードは静止させ、細線テクスチャの時間方向エイリアシングを防ぐ。
-    // 動かすのは背後の後光だけ
-    state.frame = (dt, t) => { W.revealRays.rotation.z = t * .07; };
-    tk.tw(cs(), { pz: 3.0, duration: 3.0, ease: 'power1.out' });
+    pose({ x: 0, y: 1.5, z: 0, turn: 0, lean: 0, nod: 0, bend: 0 });
+    Object.assign(cs(), resultCamera(1.5));
+    clock.seconds = 0;
+    state.frame = (dt) => {
+      clock.seconds += dt;
+      clock.time += dt;
+      W.hagaki.scale.setScalar(W.result.update(clock.seconds, clock.time).scale);
+    };
+    state.frame(0);
+    tk.impact('reveal');
+    for (const at of STAR_LAND) tk.wait(at).then(() => { if (!tk.cancelled && !state.revealExit) tk.impact('star'); });
+    UI.showReveal();
     // タップで実物の年賀状へ（長めの保険タイムアウト付き）
     const exit = await tk.tap(30);
     if (tk.cancelled) return;
     state.revealExit = exit;
     await UI.flash(.16, .65, .1);
-    UI.hideRevealLabels();
+    UI.hint(false);
   });
 
   return phases;
 }
-
-// goldGate で使う簡易エイリアス（未定義参照防止）
-function setSil(v) { setHagakiSilhouette(v); }

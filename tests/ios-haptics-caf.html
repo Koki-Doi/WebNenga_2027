@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>触覚チャンネルの比較試験 | Web年賀状</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: #faf7f2; color: #2b231d; font: 16px/1.75 system-ui, sans-serif }
+  main { max-width: 34rem; margin: auto; padding: clamp(2rem, 7vh, 4rem) 1.4rem }
+  small { color: #942618; font-weight: 700; letter-spacing: .07em }
+  h1 { font: bold 1.8rem/1.4 "Hiragino Mincho ProN", serif; margin: .3rem 0 1rem }
+  #phase { font-size: 1.55rem; font-weight: 600 }
+  .meter, dl { display: grid; grid-template-columns: 1fr auto; align-items: baseline }
+  .meter { border-block: 1px solid #d7cabd; padding: .7rem 0; margin: 1.6rem 0 1.3rem }
+  #time { font-variant-numeric: tabular-nums }
+  button { width: 100%; background: #98251c; color: #fff; border: 0; padding: 1rem;
+    font: bold 1rem/1.5 system-ui; border-radius: .7rem; touch-action: manipulation }
+  button:disabled { background: #756b62 }
+  #result { min-height: 3.5em }
+  details, footer { font-size: .88rem; color: #695b50 }
+  summary { cursor: pointer }
+  dd { margin: 0; text-align: right }
+  footer { margin-top: 1.4rem }
+</style>
+<main>
+  <small>Web年賀状　／　iPhone Safari</small>
+  <h1>触覚チャンネルの比較試験</h1>
+  <p>iPhoneを手に持ち、開始を1回押して指を離してください。前半と後半の各6秒間で、振動に違いがあるか確かめます。</p>
+  <div class="meter"><span id="phase">開始前</span><span id="time">0.0 / 12 秒</span></div>
+  <button disabled id="start">12秒間試す</button>
+  <p id="result" role="status">準備中です。</p>
+  <details id="answer" hidden><summary>信号を入れた区間を見る</summary><p id="key"></p></details>
+  <details>
+    <summary>形式ごとの読み込み結果</summary>
+    <dl>
+      <dt>左右のみ</dt><dd id="stereo">確認中</dd>
+      <dt>左右と中央</dt><dd id="center">確認中</dd>
+      <dt>左右と触覚</dt><dd id="haptic">開始時に確認</dd>
+    </dl>
+    比較用の2種類は無信号で、読み込みだけを試します。再生できても、本体が振動したかどうかはブラウザでは分かりません。
+  </details>
+  <footer>音声はミュートします。途中で画面に触れるか、ページを離れると中止します。結果は端末内だけに表示します。</footer>
+</main>
+<script type="module">
+  import { buildCaf, beats, duration, halfSeconds } from './haptic-channel.mjs';
+  const el = id => document.getElementById(id);
+  const start = el('start');
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  let active;
+
+  function media(layout, secondHalf) {
+    const audio = document.createElement('audio');
+    audio.defaultMuted = audio.muted = true;
+    audio.setAttribute('disableremoteplayback', '');
+    audio.setAttribute('x-webkit-airplay', 'deny');
+    audio.preload = 'metadata';
+    const url = URL.createObjectURL(new Blob([buildCaf(layout, secondHalf)], { type: 'audio/x-caf' }));
+    function release() {
+      audio.muted = true;
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+      URL.revokeObjectURL(url);
+    }
+    return { audio, url, release };
+  }
+  const loaded = audio => Number.isFinite(audio.duration) ? audio.duration.toFixed(1) + ' 秒' : '長さ不明';
+  const errorText = audio => 'エラー ' + (audio.error?.code ?? '不明');
+  function probe(layout) {
+    const { audio, url, release } = media(layout);
+    const timeout = setTimeout(() => done('判定不可'), 8000);
+    function done(message) {
+      clearTimeout(timeout);
+      audio.onloadedmetadata = audio.onerror = null;
+      el(layout).textContent = message;
+      release();
+    }
+    audio.onloadedmetadata = () => done(loaded(audio));
+    audio.onerror = () => done(errorText(audio));
+    audio.src = url;
+  }
+
+  function run() {
+    if (active || motion.matches || document.hidden) return;
+    const second = !!(crypto.getRandomValues(new Uint8Array(1))[0] & 1);
+    const { audio, url, release } = media('haptic', second);
+    const begin = performance.now();
+    let frame;
+    const timeout = setTimeout(() => stop('再生が進まなかったため中止しました。'), 20000);
+    function stop(message, complete = false) {
+      if (active !== stop) return;
+      active = null;
+      clearTimeout(timeout);
+      cancelAnimationFrame(frame);
+      release();
+      el('phase').textContent = complete ? '終了' : '中止';
+      el('result').textContent = message;
+      if (complete) {
+        el('time').textContent = duration.toFixed(1) + ' / ' + duration + ' 秒';
+        el('key').textContent = (second ? '後半' : '前半') + 'にだけ、1打・2打・3打の信号を入れました。開始から ' +
+          beats(second).map(t => t.toFixed(1)).join('、') + ' 秒です。';
+        el('answer').hidden = false;
+      }
+      start.textContent = 'もう一度試す';
+      start.disabled = motion.matches;
+    }
+    function safe() {
+      if (active !== stop) return false;
+      if (!audio.muted || audio.webkitCurrentPlaybackTargetIsWireless ||
+          (audio.remote && audio.remote.state !== 'disconnected') || document.hidden) {
+        stop('端末内でのミュート再生を確認できず、中止しました。');
+        return false;
+      }
+      return true;
+    }
+    function progress() {
+      if (!safe()) return;
+      const t = audio.currentTime;
+      el('time').textContent = t.toFixed(1) + ' / ' + duration + ' 秒';
+      el('phase').textContent = t < halfSeconds ? '前半' : '後半';
+      frame = requestAnimationFrame(progress);
+    }
+    active = stop;
+    start.disabled = true;
+    start.textContent = '試験中';
+    el('answer').open = false;
+    el('answer').hidden = true;
+    el('key').textContent = '';
+    el('haptic').textContent = '確認中';
+    el('time').textContent = '0.0 / ' + duration + ' 秒';
+    el('phase').textContent = '準備中';
+    el('result').textContent = '画面に触れずにお待ちください。';
+    audio.onloadedmetadata = () => {
+      if (active === stop) el('haptic').textContent = loaded(audio);
+    };
+    audio.onerror = () => {
+      if (active !== stop) return;
+      el('haptic').textContent = errorText(audio);
+      stop('触覚付きのCAFを再生できませんでした。' + errorText(audio));
+    };
+    audio.onended = () => {
+      if (!safe()) return;
+      if (!Number.isFinite(audio.duration) || Math.abs(audio.duration - duration) > .05 || !(audio.currentTime >= duration - .1) ||
+          performance.now() - begin < duration * 950) return stop('再生時間が一致しないため判定できません。');
+      stop('前半と後半のどちらで振動を感じたか、またはどちらも感じなかったか、思い出してから答え合わせをしてください。', true);
+    };
+    audio.addEventListener('playing', safe);
+    audio.addEventListener('volumechange', safe);
+    audio.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', safe);
+    audio.remote?.addEventListener('connecting', safe);
+    audio.remote?.addEventListener('connect', safe);
+    if (!safe()) return;
+    audio.src = url;
+    if (!safe()) return;
+    audio.play().then(progress).catch(err => {
+      if (audio.error) return audio.onerror();
+      if (active !== stop) return;
+      el('haptic').textContent = err.name;
+      stop('再生を開始できませんでした。' + err.name);
+    });
+  }
+  function cancel() { active?.('試験を中止しました。'); }
+  function update() {
+    cancel();
+    start.disabled = motion.matches;
+    el('result').textContent = motion.matches ? '動きを減らす設定のため停止中です。' : '開始時に、信号を入れる区間をランダムに決めます。';
+  }
+  // 中止の pointerdown でボタンが再び有効になっても、その指の click で再開しない。
+  let cancelledPress = false;
+  document.addEventListener('pointerdown', () => {
+    cancelledPress = !!active;
+    cancel();
+  }, true);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) cancel(); });
+  window.addEventListener('pagehide', cancel);
+  window.addEventListener('blur', cancel);
+  motion.addEventListener('change', update);
+  start.addEventListener('click', event => {
+    if (!cancelledPress || event.detail === 0) run();
+  });
+  update();
+  probe('stereo');
+  probe('center');
+</script>
+</html>

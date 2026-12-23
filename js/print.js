@@ -359,7 +359,7 @@ function withFlatCard(selector, paint) {
     });
     canvas.width = Math.round(width * scale);
     canvas.height = Math.round(height * scale);
-    const g = canvas.getContext('2d');
+    const g = canvas.getContext('2d', { willReadFrequently: true });      // すぐに画素を取り出して 3D の紙へ貼るので、CPU で描かせる
     if ('lang' in g) g.lang = document.documentElement.lang || 'ja';
     const paper = getComputedStyle(face).backgroundColor;
     g.fillStyle = isTransparent(paper) ? '#fff' : paper;
@@ -401,7 +401,8 @@ function loadDrawable(url) {
       let sameOrigin = /^(data|blob):/.test(url);
       try { sameOrigin ||= new URL(url, location.href).origin === location.origin; } catch (e) { }
       if (!sameOrigin) img.crossOrigin = 'anonymous';
-      img.onload = () => resolve(img);
+      // 展開（iPhone では別スレッドで進む）まで済ませて返す。すぐ描くと、写真の展開が終わるまで画面が止まる
+      img.onload = () => img.decode().catch(() => { }).then(() => resolve(img));
       img.onerror = () => { drawableImages.delete(url); resolve(null); };
       img.src = url;
     }));

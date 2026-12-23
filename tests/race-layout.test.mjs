@@ -1,185 +1,152 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  crowdCamera, courseCamera, flashCamera, gateWideCamera, gateFlashAmount, REFERENCE_FRAMES, RACE_CAMERA_TIMING,
-  GATE_PASS_TIMING, RACE_LAYOUT, sampleRaceSequence, RACE_SEQUENCE_DURATION,
-  sweepCamera, entryWhite, skyWhite, whipAmount, zoomAmount, SWEEP_HORIZON,
+  RACE_LAYOUT, REFERENCE_FRAMES, RACE_CAMERA_TIMING, GATE_PASS_TIMING, GATE_REVEAL_SECONDS, LAUNCH_AFTER,
+  gateX, sweepCamera, entryWhite, whipAmount, gateWideCamera, gateWideLight, gatePassCamera, gateFlash, sampleGatePass,
+  lampCamera, launchShot, entranceShot,
 } from '../js/gacha/race-layout.js';
+import { CARD_BOX, ENTRANCE_SECONDS } from '../js/gacha/result-layout.js';
 
-// 走路(+Z)から観客席(+X)側へ測った向き。観客席に正対で90°、走路に正対で0°
-const yawOf = (pose) => Math.atan2(pose.lx - pose.px, pose.lz - pose.pz);
 const DEG = Math.PI / 180;
+const { gateZ } = RACE_LAYOUT;
+// カメラの向き。-Z（ゲートの正面）が 0 で、左が正
+const yawOf = (c) => Math.atan2(c.px - c.lx, c.pz - c.lz) / DEG;
+// 原作の画面(588×1280)へ投影する
+function project(c, [x, y, z]) {
+  const f = [c.lx - c.px, c.ly - c.py, c.lz - c.pz], length = Math.hypot(...f), [fx, fy, fz] = f.map((v) => v / length);
+  const flat = Math.hypot(fx, fz), right = [-fz / flat, 0, fx / flat];
+  const up = [right[1] * fz - right[2] * fy, right[2] * fx - right[0] * fz, right[0] * fy - right[1] * fx];
+  const d = [x - c.px, y - c.py, z - c.pz], dot = (v) => d[0] * v[0] + d[1] * v[1] + d[2] * v[2];
+  const k = 640 / Math.tan(c.fov * DEG / 2), depth = dot([fx, fy, fz]);
+  return { x: 294 + k * dot(right) / depth, y: 640 - k * dot(up) / depth, depth };
+}
+// 年賀状の四隅。左右の傾き・前への傾き・向きの順に回す
+function corners({ x, y, z, turn, lean, nod }, scale = 1) {
+  return [[-.5, .74], [.5, .74], [.5, -.74], [-.5, -.74]].map(([a, b]) => {
+    const u = (a * Math.cos(lean) - b * Math.sin(lean)) * scale, v = (a * Math.sin(lean) + b * Math.cos(lean)) * scale;
+    const h = v * Math.cos(nod), w = v * Math.sin(nod);
+    return [x + u * Math.cos(turn) + w * Math.sin(turn), y + h, z - u * Math.sin(turn) + w * Math.cos(turn)];
+  });
+}
+const cut = RACE_CAMERA_TIMING.crowd + RACE_CAMERA_TIMING.course;      // 走路の先から、白い光へ切り替わる時刻
 
-test('観客席カットの終点とコースカットの始点が完全に連続する', () => {
-  assert.deepEqual(courseCamera(0), crowdCamera(1));
+test('観客席から走路まで、位置・向き・画角が途切れず、観客席にもゲートにも入らない', () => {
+  const step = 1 / 240;
+  let previous = sweepCamera(0);
+  for (let t = step; t <= cut + 1e-9; t += step) {
+    const pose = sweepCamera(t);
+    assert.ok(Object.values(pose).every(Number.isFinite));
+    assert.ok(Math.hypot(pose.px - previous.px, pose.py - previous.py, pose.pz - previous.pz) < 40 * step, `${t.toFixed(2)}秒で飛ばない`);
+    assert.ok(Math.abs(pose.fov - previous.fov) < 140 * step, `${t.toFixed(2)}秒で画角が跳ねない`);
+    assert.ok(pose.py > 4 && pose.py < 7 && pose.px < RACE_LAYOUT.railX[0] - 5, '柵の内側、目線より高い所を通る');
+    // ゲートはいつもカメラの後ろ
+    assert.ok((pose.lx - pose.px) * -pose.px + (pose.lz - pose.pz) * (gateZ - pose.pz) < 0, `${t.toFixed(2)}秒でゲートが写らない`);
+    previous = pose;
+  }
 });
 
-test('コースへ移るカメラは地上を保ち、観客席を横切らない', () => {
-  for (const sample of [crowdCamera, courseCamera, flashCamera, gateWideCamera]) {
-    for (let i = 0; i <= 100; i++) {
-      const pose = sample(i / 100);
-      assert.ok(Object.values(pose).every(Number.isFinite));
-      assert.ok(pose.py > 1 && pose.py < 6);
-      assert.ok(pose.px < 12, '観客席はX=14より外側、カメラはその手前');
-      assert.ok(pose.pz > RACE_LAYOUT.gateZ + 25, 'ゲートを貫通しない');
+test('観客席は正対に近いまま横へ流し、0123–0126 で一気に走路の先へ振り向く', () => {
+  const at = (frame) => (frame - REFERENCE_FRAMES.crowd) / 10, turned = (frame) => { const c = sweepCamera(at(frame)); return Math.atan2(c.lz - c.pz, c.lx - c.px) / DEG; };
+  assert.ok(turned(120) < 9, '0120 までは観客席に向いたまま');
+  assert.ok(sweepCamera(at(120)).pz - sweepCamera(at(113)).pz > 20, '客席が流れて見える速さで横へ動く');
+  assert.ok(turned(126) - turned(122) > 50, '4コマで大きく振り向く');
+  assert.ok(Math.abs(turned(131) - 90) < 2, '0131 には走路の先を向いている');
+  assert.ok(sweepCamera(at(131)).fov > sweepCamera(0).fov * 3, '望遠から広角へ引く');
+  let peak = 0;
+  for (let t = 0; t < cut; t += .005) if (whipAmount(t) > whipAmount(peak)) peak = t;
+  assert.ok(peak >= at(123) && peak <= at(126), `横へ流れるのは振り向いている間だけ（最大 ${peak.toFixed(2)}秒）`);
+  assert.equal(whipAmount(at(120)), 0); assert.equal(whipAmount(at(129)), 0);
+});
+
+test('扉からの白は一度も戻らず、ゲート前の白は芝を残して空だけを覆う', () => {
+  assert.equal(entryWhite(0), 1); assert.equal(entryWhite(RACE_CAMERA_TIMING.crowd), 0);
+  for (let t = .01; t <= RACE_CAMERA_TIMING.crowd; t += .01) assert.ok(entryWhite(t) <= entryWhite(t - .01));
+  for (const t of [.1, .15, .2]) assert.ok(gateWideLight(t).veil > .9 && gateWideLight(t).edge < .45, '切り替わる間、空とゲートは白く、芝は見えている');
+  assert.ok(gateWideLight(.4).veil < .01, '白が引いて全景が見える');
+});
+
+test('ゲートへは一気に寄り、全景ではほとんど止まって見せる', () => {
+  const distance = (t) => gateWideCamera(t).pz - gateZ, { rush, wide } = RACE_CAMERA_TIMING;
+  for (let t = .01; t <= rush + wide; t += .01) assert.ok(distance(t) <= distance(t - .01) + 1e-9, '後ろへは下がらない');
+  assert.ok((distance(0) - distance(rush)) / rush > 50, '白い光の中は速い');
+  assert.ok((distance(rush + .2) - distance(rush + wide)) / (wide - .2) < 1.5, '全景は静かに寄る');
+  // 左右の端の房まで、画面に収まる
+  for (const n of [1, 10]) { const { x } = project(gateWideCamera(rush + .5), [gateX(n), 2, gateZ]); assert.ok(x > -20 && x < 608, `${n}番: ${x.toFixed(0)}`); }
+});
+
+test('場面の長さは、10fpsで抽出した参考フレームの番号どおり', () => {
+  const near = (value, from, to) => assert.ok(Math.abs(value - (to - from) / 10) < 1e-9, `${from}〜${to}: ${value}`);
+  const { crowd, turn, white, gate, gatePan, lamp, goldGate, launch } = REFERENCE_FRAMES;
+  near(RACE_CAMERA_TIMING.crowd, crowd, turn); near(RACE_CAMERA_TIMING.course, turn, white);
+  near(RACE_CAMERA_TIMING.rush, white, gate); near(RACE_CAMERA_TIMING.wide, gate, gatePan);
+  near(GATE_PASS_TIMING.settle + GATE_PASS_TIMING.pan, gatePan, lamp); near(LAUNCH_AFTER, goldGate, launch);
+});
+
+test('各ゲートは、扉がまるごと画面に入っているときに1番から順に光る', () => {
+  GATE_REVEAL_SECONDS.forEach((seconds, i) => {
+    const edge = (side) => project(gatePassCamera(seconds), [gateX(i + 1) + side * .5, 2.5, gateZ]).x;
+    assert.ok(edge(-1) > 0 && edge(1) < 588, `${i + 1}番が光るときの扉の左右 ${edge(-1).toFixed(0)}〜${edge(1).toFixed(0)}`);
+    if (i) assert.ok(seconds - GATE_REVEAL_SECONDS[i - 1] > .5, '前の房の光が引いてから光る');
+  });
+  assert.ok(GATE_REVEAL_SECONDS[9] < GATE_PASS_TIMING.settle + GATE_PASS_TIMING.pan - .3, '最後の虹も、ランプへ切り替わる前に見える');
+  const step = GATE_REVEAL_SECONDS[2] - GATE_REVEAL_SECONDS[1];
+  for (const kind of ['silver', 'gold', 'rainbow']) {
+    assert.ok(gateFlash(0, kind).glow >= .5 && gateFlash(.06, kind).glow > .9 && gateFlash(.125, kind).glow >= .5, `${kind}: 8fps でも打点と光が揃う`);
+    assert.ok(gateFlash(step, kind).glow < .1, `${kind}: 次の房へ光を持ち越さない`);
+    assert.deepEqual(gateFlash(-.01, kind), { glow: 0, spark: 0 });
+  }
+});
+
+test('虹ゲートの発光区間を110msの描画停止で飛び越えても合図は一度だけ出す', () => {
+  const last = GATE_REVEAL_SECONDS[9], sample = sampleGatePass(last - .01, last + .1);
+  assert.equal(sample.impact, 10); assert.equal(sample.revealed, 10); assert.ok(sample.amountOf(10) >= .5);
+  assert.equal(sampleGatePass(last + .1, last + .1).impact, 0);
+});
+
+test('長い停止から復帰したら通過した房の色だけを確定し、過去の打点を再送しない', () => {
+  const recent = sampleGatePass(.1, GATE_REVEAL_SECONDS[6] + .02);
+  assert.equal(recent.revealed, 7); assert.equal(recent.impact, 7);
+  const late = sampleGatePass(.1, GATE_REVEAL_SECONDS[9] + .2);
+  assert.equal(late.revealed, 10); assert.equal(late.impact, 0);
+});
+
+test('発走灯の寄りは、カメラを止めたまま画角だけを狭める', () => {
+  const from = lampCamera(0), to = lampCamera(1.5);
+  for (const key of ['px', 'py', 'pz', 'lx', 'ly', 'lz']) assert.equal(from[key], to[key], key);
+  assert.ok(to.fov < from.fov && to.fov > from.fov * .9);
+});
+
+test('発走では年賀状が扉を破って駆け抜け、カメラは左へ回り込む', () => {
+  const step = 1 / 240;
+  let previous = launchShot(0);
+  for (let t = step; t <= LAUNCH_AFTER + 1.26; t += step) {
+    const { camera, card } = launchShot(t), { camera: before } = previous, label = `${(t - LAUNCH_AFTER).toFixed(2)}秒`;
+    assert.ok([...Object.values(camera), ...Object.values(card)].every(Number.isFinite));
+    assert.ok(Math.hypot(camera.px - before.px, camera.py - before.py, camera.pz - before.pz) < 180 * step, `${label}: カメラが飛ばない`);
+    assert.ok(Math.abs(camera.fov - before.fov) < 60 * step, `${label}: 画角が跳ねない`);
+    assert.ok(Math.abs(yawOf(camera) - card.turn / DEG) < 1e-6, `${label}: 年賀状は常にカメラへ正対する`);
+    assert.ok(project(camera, [card.x, card.y, card.z]).depth > 1.5, `${label}: カメラを突き抜けない`);
+    assert.ok(corners(card).every(([, y]) => y > .02), `${label}: 地面へめり込まない`);
+    if (t < LAUNCH_AFTER) assert.ok(card.z < gateZ - .4, `${label}: 閉じた扉の奥で待つ`);
+    previous = { camera, card };
+  }
+  assert.equal(launchShot(LAUNCH_AFTER - .01).door, 0); assert.ok(launchShot(LAUNCH_AFTER + .3).door > .97);
+  assert.ok(yawOf(launchShot(LAUNCH_AFTER + 1).camera) - yawOf(launchShot(LAUNCH_AFTER + .6).camera) > 25, '左へ振る');
+});
+
+test('登場した年賀状は画面の中に収まったまま寄り、確定画面の年賀状にぴったり重なって止まる', () => {
+  for (let t = 0; t <= ENTRANCE_SECONDS + 1e-9; t += .01) {
+    const { camera, card } = entranceShot(t);
+    for (const point of corners(card)) {
+      const { x, y } = project(camera, point);
+      assert.ok(x > -66 && x < 654 && y > 0 && y < 1280, `${t.toFixed(2)}秒: ${x.toFixed(0)}, ${y.toFixed(0)}`);
     }
   }
-  const end = courseCamera(1);
-  assert.ok(end.lz > end.pz + 60, '旋回後はゲートと反対の走路を見通す');
-  assert.ok(Math.abs(end.px) < RACE_LAYOUT.railX, '終点はコース幅内');
-});
-
-test('白光までは固定されたゲートが常にカメラの背後にある', () => {
-  for (const camera of [crowdCamera, courseCamera, flashCamera]) {
-    for (let i = 0; i <= 100; i++) {
-      const pose = camera(i / 100);
-      const directionX = pose.lx - pose.px, directionZ = pose.lz - pose.pz;
-      const gateX = -pose.px, gateZ = RACE_LAYOUT.gateZ - pose.pz;
-      assert.ok(directionX * gateX + directionZ * gateZ < 0, '白光前にゲートが画面へ入らない');
-    }
-  }
-});
-
-test('観客席では高さと観客席までの距離を固定し、正面から右へ横移動して、終わり際に右へ振り向きはじめる', () => {
-  // 参考0113–0123: 庇が水平のまま左へ流れ（=正対のまま右へ横移動）、0120あたりから傾きはじめる
-  const start = crowdCamera(0), end = crowdCamera(1);
-  assert.ok(Math.abs(yawOf(start) - 90 * DEG) < 1e-9, '観客席に正対して始まる');
-  assert.ok(start.fov < 30, '望遠で客席を画面いっぱいに捉える');
-  for (let i = 0; i <= 100; i++) {
-    const pose = crowdCamera(i / 100);
-    assert.equal(pose.py, start.py, '高さを保つ');
-    assert.equal(pose.px, start.px, '観客席までの距離を保つ');
-    if (i === 0) continue;
-    const prior = crowdCamera((i - 1) / 100);
-    assert.ok(pose.pz > prior.pz, '最後まで右(+Z)への横移動が続く');
-    assert.ok(yawOf(pose) <= yawOf(prior) + 1e-12, '左へは振らない');
-  }
-  assert.ok(Math.abs(yawOf(crowdCamera(.5)) - 90 * DEG) < 1e-9, '前半は正対を保つ');
-  assert.ok(yawOf(end) < 75 * DEG && yawOf(end) > 30 * DEG, '終わり際には右へ振り向きはじめている');
-  const speed = (crowdCamera(.5).pz - crowdCamera(.4).pz) / (.1 * RACE_CAMERA_TIMING.crowd);
-  assert.ok(speed > 10, '客席が流れて見える速さで横移動する');
-  assert.ok(courseCamera(.5).pz > end.pz, '振り向いた後も進み続ける');
-});
-
-test('白光までの接続点で位置・向き・実時間の速度が連続する', () => {
-  const phases = [[crowdCamera, RACE_CAMERA_TIMING.crowd], [courseCamera, RACE_CAMERA_TIMING.course],
-    [flashCamera, RACE_CAMERA_TIMING.flash]];
-  const dt = .00001;
-  for (let i = 1; i < phases.length; i++) {
-    const [before, beforeDuration] = phases[i - 1], [after, afterDuration] = phases[i];
-    assert.deepEqual(before(1), after(0));
-    for (const key of Object.keys(before(1))) {
-      const v1 = (before(1)[key] - before(1 - dt / beforeDuration)[key]) / dt;
-      const v2 = (after(dt / afterDuration)[key] - after(0)[key]) / dt;
-      assert.ok(Math.abs(v1 - v2) < .01, `${key}: ${v1} → ${v2}`);
-    }
-  }
-  assert.equal(crowdCamera(.5).px, crowdCamera(0).px);
-});
-
-test('振り向きは0124–0126で最も速く、0129までに走路へ正対する', () => {
-  const at = (frame) => (frame - REFERENCE_FRAMES.crowd) / 10;
-  let peak = { seconds: 0, amount: 0 };
-  for (let seconds = 0; seconds <= 2.6; seconds += .005) {
-    const amount = whipAmount(seconds);
-    assert.ok(amount >= 0 && amount <= 1 + 1e-9);
-    if (amount > peak.amount) peak = { seconds, amount };
-  }
-  assert.ok(peak.amount > .99);
-  assert.ok(peak.seconds >= at(124) && peak.seconds <= at(126), `最速は ${peak.seconds.toFixed(2)}秒`);
-  assert.ok(yawOf(sweepCamera(at(120))) > 80 * DEG, '0120まではほぼ正対');
-  assert.ok(yawOf(sweepCamera(at(126))) < 30 * DEG, '0126には走路側を向いている');
-  assert.ok(Math.abs(yawOf(sweepCamera(at(129)))) < 2 * DEG, '0129で走路に正対');
-  assert.equal(whipAmount(at(118)), 0, '正対している間は横ブラーなし');
-  assert.equal(whipAmount(at(132)), 0, '走路を見通す間も横ブラーなし');
-  // 振り向きながら引いて、走路の目線まで降りる
-  const end = courseCamera(1);
-  assert.ok(end.fov > crowdCamera(0).fov + 20, '望遠から広角へ引く');
-  assert.ok(end.py < crowdCamera(0).py - 2, '走路の目線へ降りる');
-  assert.ok(end.px > crowdCamera(0).px, '観客席側へ寄り、左に観客席を大きく入れる');
-});
-
-test('振り向きを終えてから走路を緩やかに進み、白光へ向けて加速する。全景は低速で見せる', () => {
-  for (const t of [.6, .8, 1]) {
-    const pose = courseCamera(t);
-    assert.ok(Math.abs(pose.lx - pose.px) < 1e-8, 'コースに正対');
-    assert.equal(pose.roll, 0, '水平を維持');
-  }
-  const velocity = (camera, t, duration) => (camera(t + .001).pz - camera(t).pz) / (.001 * duration);
-  const truck = velocity(crowdCamera, .3, RACE_CAMERA_TIMING.crowd);
-  const hold = velocity(courseCamera, .75, RACE_CAMERA_TIMING.course);
-  const rush = velocity(flashCamera, .9, RACE_CAMERA_TIMING.flash);
-  assert.ok(hold > 0 && hold < 4, '走路を見通す間は緩やかに前進（参考0129–0134）');
-  assert.ok(truck > hold * 3, '観客席の横移動のほうがずっと速い');
-  assert.ok(rush > hold * 4, '白光へ向けて加速（参考0135–0137）');
-  assert.equal(zoomAmount(RACE_CAMERA_TIMING.crowd + RACE_CAMERA_TIMING.course * .7), 0, '加速の前は放射ブラーなし');
-  assert.ok(zoomAmount(RACE_CAMERA_TIMING.crowd + RACE_CAMERA_TIMING.course + RACE_CAMERA_TIMING.flash) > .99);
-  const wideSpeed = (gateWideCamera(0).pz - gateWideCamera(1).pz) / RACE_CAMERA_TIMING.wide;
-  assert.ok(wideSpeed < 2, '全景で余韻を取る');
-});
-
-test('扉からの白は画面全体が均一に引き、ゲート前の白光は空だけを覆う', () => {
-  assert.equal(entryWhite(0), 1);
-  assert.equal(entryWhite(RACE_CAMERA_TIMING.entryReveal), 0);
-  for (let s = .01; s <= 2.6; s += .01) assert.ok(entryWhite(s) <= entryWhite(s - .01), '白は戻らない');
-  assert.equal(skyWhite(RACE_CAMERA_TIMING.crowd + RACE_CAMERA_TIMING.course - .1), 0, '走路を見通す間は白くしない');
-});
-
-test('カットは空が完全に白い間に行い、芝は見せたままつなぐ。全景が見えてから次へ進む', () => {
-  const cut = RACE_CAMERA_TIMING.crowd + RACE_CAMERA_TIMING.course + RACE_CAMERA_TIMING.flash;
-  for (const time of [cut, cut + RACE_CAMERA_TIMING.hold / 2, cut + RACE_CAMERA_TIMING.hold]) {
-    assert.equal(sampleRaceSequence(time).skyWhite, 1, '空は完全に白い');
-    assert.equal(sampleRaceSequence(time).whiteout, 0, '画面全体は白くしない（芝を残す。参考0135–0137）');
-  }
-  const revealEnd = cut + RACE_CAMERA_TIMING.hold + RACE_CAMERA_TIMING.reveal;
-  assert.ok(sampleRaceSequence(revealEnd + .0001).skyWhite < .0001);
-  assert.ok(RACE_SEQUENCE_DURATION - revealEnd > 1, '白光が引いた後に全景を見る時間');
-  // 白の境目は、走路の地平線とゲート全景の芝の上端の両方に重なる（カットをまたいで芝がつながる）
-  const screenY = (pose, worldY, distance) => {
-    const pitch = Math.atan2(pose.ly - pose.py, Math.hypot(pose.lx - pose.px, pose.lz - pose.pz));
-    const below = Math.atan2(pose.py - worldY, distance) + pitch;
-    return .5 - .5 * Math.tan(below) / Math.tan(pose.fov * DEG / 2);
-  };
-  const course = flashCamera(1), wide = gateWideCamera(0);
-  assert.ok(Math.abs(screenY(course, 0, 1e6) - SWEEP_HORIZON) < .02, '走路の地平線');
-  assert.ok(Math.abs(screenY(wide, 0, wide.pz - RACE_LAYOUT.gateZ) - SWEEP_HORIZON) < .03, 'ゲートの足元');
-});
-
-test('10fpsで抽出した参考フレームの被写体と白光の時点に合う', () => {
-  // frame_0112を起点に、116/120は観客席、128/132は走路、136は白、140はゲート。
-  const at = (frame) => sampleRaceSequence((frame - 112) / 10);
-  assert.equal(at(112).whiteout, 1);
-  assert.equal(at(116).shot, '観客席');
-  assert.equal(at(120).shot, '観客席');
-  assert.equal(at(128).shot, '旋回・加速');
-  assert.equal(at(132).shot, '旋回・加速');
-  assert.equal(at(136).skyWhite, 1);
-  assert.equal(at(140).shot, 'ゲート全景');
-  assert.ok(at(140).skyWhite < .2, 'ゲートを認識できる');
-  assert.equal(at(118).whiteout, 0, '0118には扉の白が引き切っている');
-  assert.equal(at(124).shot, '旋回・加速');
-  assert.equal(at(135).shot, '白光');
-  assert.equal(at(138).shot, 'ゲート全景');
-  assert.equal(RACE_SEQUENCE_DURATION, (REFERENCE_FRAMES.gatePan - REFERENCE_FRAMES.crowd) / 10);
-  assert.equal(GATE_PASS_TIMING.settle + GATE_PASS_TIMING.pan,
-    (REFERENCE_FRAMES.lamp - REFERENCE_FRAMES.gatePan) / 10);
-});
-
-test('各ゲートは中央を通るときだけ短く発光する', () => {
-  const peaks = [];
-  for (let gate = 1; gate <= 10; gate++) {
-    let best = { progress: 0, amount: 0 };
-    for (let step = 0; step <= 10000; step++) {
-      const progress = step / 10000, amount = gateFlashAmount(progress, gate);
-      if (amount > best.amount) best = { progress, amount };
-    }
-    assert.ok(best.amount > .9, `${gate}番ゲートが十分明るい`);
-    assert.ok(gateFlashAmount(Math.min(1, best.progress + .05), gate) < .05,
-      `${gate}番ゲートの光が後の房へ持ち越されない`);
-    peaks.push(best.progress);
-  }
-  for (let i = 1; i < peaks.length; i++) {
-    assert.ok(peaks[i] > peaks[i - 1], '1番から10番の順番で光る');
-  }
-  assert.ok(peaks[9] < 1, '最後のゲートもランプへのカット前に光る');
+  const { camera, card, white, blur } = entranceShot(ENTRANCE_SECONDS), half = (CARD_BOX.bottom - CARD_BOX.top) / 1.48 / 2;
+  const box = [[CARD_BOX.cx - half, CARD_BOX.top], [CARD_BOX.cx + half, CARD_BOX.top], [CARD_BOX.cx + half, CARD_BOX.bottom], [CARD_BOX.cx - half, CARD_BOX.bottom]];
+  corners(card).map((point) => project(camera, point)).forEach(({ x, y }, i) => {
+    assert.ok(Math.hypot(x - box[i][0], y - box[i][1]) < 6, `角${i}: ${x.toFixed(1)}, ${y.toFixed(1)} / ${box[i].map(Math.round)}`);
+  });
+  assert.equal(white, 0); assert.equal(blur, 0);
+  assert.equal(entranceShot(0).white, 1);
 });

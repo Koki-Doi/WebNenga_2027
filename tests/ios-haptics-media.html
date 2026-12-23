@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>触覚トラックの再生試験 | Web年賀状</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: auto; max-width: 460px; padding: 36px 22px; background: #faf7f1; color: #302722; font: 16px/1.65 system-ui, sans-serif; }
+  small { color: #97251d; font-weight: 700; letter-spacing: .08em; }
+  h1 { font: bold 28px/1.4 serif; margin: 6px 0 14px; }
+  button { border: 0; background: #97251d; color: #fff; font: 700 16px/1.4 system-ui, sans-serif; border-radius: 12px; padding: 15px; width: 100%; }
+  button:disabled { background: #71665e; }
+  #time { font-variant-numeric: tabular-nums; font-size: 32px; margin: 20px 0 6px; }
+  #line { background: #dfd6c9; height: 8px; border-radius: 4px; overflow: hidden; margin-bottom: 24px; }
+  video { transform: scaleX(0); transform-origin: left; display: block; height: 100%; width: 100%; object-fit: cover; }
+  details, footer { margin: 1.4em 0; font-size: 14px; color: #675c51; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; }
+  dd { margin: 0; text-align: right; }
+</style>
+<small>Web年賀状　／　iPhone Safari</small>
+<h1>無音の触覚トラック</h1>
+<p>iPhoneを手に持ち、ボタンを1回押して指を離してください。24秒間、画面に触れずにお待ちください。</p>
+<div id="time">0.0 / 24 秒</div>
+<div id="line"><video id="video" playsinline preload="metadata" src="ios-haptics.mp4"></video></div>
+<button id="start">24秒間再生する</button>
+<p id="result" role="status">音声を含まない動画です。バーは再生位置を示します。</p>
+<details>
+  <summary>ブラウザの判定を見る</summary>
+  <dl>
+    <dt>映像のみの形式</dt><dd id="avc"></dd>
+    <dt>映像とAHAPの形式</dt><dd id="combined"></dd>
+    <dt>AHAP単体の読み込み</dt><dd id="standalone">確認中</dd>
+    <dt>WebRTCの触覚受信</dt><dd id="rtc"></dd>
+  </dl>
+  <p>架空の形式を混ぜても再生可能と返す環境では「判別不可」と表示します。AHAP単体はメタデータの読み込みだけを試します。</p>
+  <audio id="pattern" preload="metadata" src="../docs/gacha.ahap"></audio>
+</details>
+<footer>触覚の実験用ページです。結果を外部に送信する処理はありません。</footer>
+<script>
+  const $ = id => document.getElementById(id);
+  const video = $('video'), pattern = $('pattern'), start = $('start');
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  let running = false, started = 0;
+  const support = extra => video.canPlayType('video/mp4; codecs="avc1.42c01e' + extra + '"');
+  const format = result => ({ probably: '対応見込み', maybe: '未確定' }[result] || '非対応');
+  $('avc').textContent = format(support(''));
+  const combined = support(', ahap');
+  $('combined').textContent = combined && combined === support(', zz99') ? '判別不可' : format(combined);
+  $('rtc').textContent = '確認不可';
+  try {
+    if (window.RTCRtpReceiver?.getCapabilities) {
+      const cap = RTCRtpReceiver.getCapabilities('haptics');
+      $('rtc').textContent = cap?.codecs.some(c => c.mimeType === 'haptics/hmpg') ? '候補あり' : '該当なし';
+    }
+  } catch { /* 受信形式の照会に対応していない場合 */ }
+  function metadata() {
+    $('standalone').textContent = pattern.error ? 'エラー ' + pattern.error.code
+      : pattern.readyState >= 1 ? '読込済' : '未確認';
+  }
+  pattern.addEventListener('loadedmetadata', metadata);
+  pattern.addEventListener('error', metadata);
+  metadata();
+  function render() {
+    const t = Math.min(24, video.currentTime);
+    $('time').textContent = t.toFixed(1) + ' / 24 秒';
+    video.style.transform = 'scaleX(' + t / 24 + ')';
+  }
+  function stop(message) {
+    running = false;
+    video.pause();
+    render();
+    start.disabled = motion.matches;
+    start.textContent = 'もう一度再生する';
+    $('result').textContent = message;
+  }
+  function preference() {
+    if (motion.matches) stop('「視差効果を減らす」が有効なため、試験を停止しました。');
+    else if (!running) start.disabled = false;
+  }
+  preference();
+  motion.addEventListener('change', preference);
+  video.addEventListener('timeupdate', render);
+  video.addEventListener('ended', () => {
+    if (!running) return;
+    if (performance.now() - started < 23000 || video.currentTime < 23)
+      stop('通常より早く再生が終わったため、試験結果は判定できません。');
+    else stop('再生終了。指を離している間に実際の振動を感じたかをご確認ください。');
+  });
+  function failed() {
+    if (running) stop('動画を再生できませんでした。エラー ' + (video.error?.code ?? '不明'));
+  }
+  video.addEventListener('error', failed);
+  start.addEventListener('click', event => {
+    if (running || !event.isTrusted || document.hidden || motion.matches) return;
+    running = true;
+    started = performance.now();
+    start.disabled = true;
+    $('result').textContent = '再生中はそのままお待ちください。';
+    if (video.error) video.load();
+    video.currentTime = 0;
+    video.play().catch(failed);
+  });
+  function cancel() { if (running) stop('試験を中止しました。'); }
+  for (const event of ['pagehide', 'pointerdown', 'keydown']) window.addEventListener(event, cancel);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) cancel(); });
+</script>
+</html>

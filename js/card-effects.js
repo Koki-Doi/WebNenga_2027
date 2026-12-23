@@ -47,6 +47,7 @@ export function initCardEffects({ container, card }) {
   let shineY = 0.5;
 
   let dropping = true;
+  card.classList.add('is-dropping');     // ガチャの組み立て（js/gacha/pace.js）が、このあいだ手を止める
   let yVH = -120;
   let vY = 0;
   let rz = 0;
@@ -129,9 +130,13 @@ export function initCardEffects({ container, card }) {
   };
 
   if (canUseGyro) {
-    container.addEventListener('touchstart', tryEnableOnFirstInteraction, { passive: true });
-    container.addEventListener('mousedown', tryEnableOnFirstInteraction);
-    if (typeof window.DeviceOrientationEvent.requestPermission === 'function') showGyroButton();
+    // 年賀状の最初のタップでガチャを開始するときに、傾き操作の許可画面を割り込ませない。
+    if (typeof window.DeviceOrientationEvent.requestPermission === 'function') {
+      showGyroButton();
+    } else {
+      container.addEventListener('touchstart', tryEnableOnFirstInteraction, { passive: true });
+      container.addEventListener('mousedown', tryEnableOnFirstInteraction);
+    }
   }
 
   const onPoint = (ev) => {
@@ -202,6 +207,8 @@ export function initCardEffects({ container, card }) {
         vrz += (Math.random() * 10 - 5);
         if (Math.abs(vY) < STOP_V) {
           dropping = false;
+          card.classList.remove('is-dropping');
+          card.classList.add('is-landed');
           yVH = 0;
           vY = 0;
         }

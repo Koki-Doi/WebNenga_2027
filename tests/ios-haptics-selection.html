@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>文字選択と触覚 | Web年賀状</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: auto; padding: 1.6rem 1.3rem; max-width: 31rem; background: #faf7f1; color: #30251d; font: 16px/1.6 system-ui,sans-serif }
+  small { color: #92261c; font-weight: 700; letter-spacing: .06em }
+  h1 { font: bold 1.7rem/1.5 serif; margin: .3rem 0 }
+  p { margin: .6rem 0 1rem }
+  .sample { display: block; width: 100%; height: 5.8rem; margin: .25rem 0 1rem; resize: none; padding: .65rem .85rem; border: 1px solid #cfc3b4; border-radius: .6rem; white-space: pre-wrap; color: #30251d; background: #fff; font: 1.25rem/1.65 system-ui,sans-serif }
+  .sample:focus { outline: 2px solid #92261c }
+  button { width: 100%; background: #92261c; color: white; font: bold 1rem/1.5 system-ui; border: 0; border-radius: .7rem; padding: .86rem }
+  button:disabled { background: #6f6358 }
+  details, footer { color: #685949; font-size: .87rem; margin-top: 1rem }
+  #log { white-space: pre-line; font-variant-numeric: tabular-nums }
+</style>
+<main>
+  <small>Web年賀状　／　iPhone Safari</small>
+  <h1>文字選択と触覚</h1>
+  <p>開始を1回押して指を離してください。上と下の文字が順に選ばれるとき、手に振動が返るか確かめます。</p>
+  <label for="field">前半　読み取り専用の欄</label>
+  <textarea class="sample" id="field" rows="2" readonly inputmode="none" spellcheck="false" lang="en">Happy New Year
+Hello 2027</textarea>
+  <div>後半　本文</div>
+  <div class="sample" id="bodyText" lang="en">Happy New Year
+Hello 2027</div>
+  <button id="start" type="button">12秒間試す</button>
+  <p id="status" role="status">画面にもう一度触れると中止します。</p>
+  <details>
+    <summary>選択範囲の記録</summary>
+    <p id="log">開始前です。</p>
+    Webページの文字位置だけを記録します。選択ハンドルの表示や実際の振動は検出できません。
+  </details>
+  <footer>このページの例文だけを使います。音声再生、クリップボード操作、結果の送信は行いません。</footer>
+</main>
+<script>
+  const field = document.getElementById('field');
+  const bodyText = document.getElementById('bodyText');
+  const start = document.getElementById('start');
+  const statusText = document.getElementById('status');
+  const log = document.getElementById('log');
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  const offsets = [1500, 3000, 3400, 5000];
+  let active = false;
+  let timers = [];
+  let cancelledTap = false;
+
+  function release() {
+    if (document.activeElement === field) {
+      field.setSelectionRange(0, 0);
+      field.blur();
+    }
+    const selection = getSelection();
+    if (selection && bodyText.contains(selection.anchorNode)) selection.removeAllRanges();
+  }
+  function finish(message) {
+    if (!active) return;
+    active = false;
+    timers.forEach(clearTimeout);
+    timers = [];
+    release();
+    statusText.textContent = message;
+    start.disabled = motion.matches;
+    start.textContent = 'もう一度試す';
+  }
+  const cancel = () => finish('中止しました。');
+  function begin(event) {
+    if (active || motion.matches || document.hidden || !event.isTrusted || (cancelledTap && event.detail)) return;
+    active = true;
+    const t0 = performance.now();
+    start.disabled = true;
+    log.textContent = '';
+    statusText.textContent = '画面から指を離してください。';
+    start.textContent = '前半　上の欄';
+    field.focus({preventScroll: true});
+    field.setSelectionRange(0, 0);
+    function at(ms, task) {
+      timers.push(setTimeout(() => {
+        if (!active || document.hidden || motion.matches) return cancel();
+        try { task(performance.now() - t0); }
+        catch { finish('選択を更新できなかったため中止しました。'); }
+      }, Math.max(0, t0 + ms - performance.now())));
+    }
+    // 同じ文章を2通りで選択する。入力欄には文字位置、本文には単語・行の単位を指定する。
+    function move(second, index, elapsed, due) {
+      let result;
+      if (elapsed - due > 150) result = '遅延で省略';
+      else if (!second) {
+        if (document.activeElement !== field) result = '欄にフォーカスなし';
+        else {
+          field.setSelectionRange(0, [5, 9, 14, 20][index], 'forward');
+          result = field.selectionEnd + '文字';
+        }
+      } else {
+        const selection = getSelection();
+        if (!selection?.modify) result = '単語移動に未対応';
+        else if (!bodyText.contains(selection.anchorNode)) result = '本文の選択なし';
+        else {
+          // WebKitは3語目で改行も選ぶ。その場合、次の単語も既に2行目にある。
+          const lineBreak = bodyText.textContent.indexOf('\n');
+          const crossLine = index === 3 && selection.focusOffset <= lineBreak;
+          selection.modify('extend', 'forward', crossLine ? 'line' : 'word');
+          if (!bodyText.contains(selection.focusNode)) {
+            selection.removeAllRanges();
+            result = '例文の末尾';
+          } else result = selection.toString().length + '文字';
+        }
+      }
+      log.textContent += (elapsed / 1000).toFixed(2) + '秒　' + (second ? '下' : '上') + '　' + result + '\n';
+    }
+    at(6000, () => {
+      release();
+      start.textContent = '後半　下の本文';
+      getSelection()?.collapse(bodyText.firstChild, 0);
+    });
+    for (const second of [false, true]) offsets.forEach((offset, index) => {
+      const due = (second ? 6000 : 0) + offset;
+      at(due, elapsed => move(second, index, elapsed, due));
+    });
+    at(12000, () => finish('終了しました。上と下のどちらで振動を感じたかご確認ください。'));
+  }
+  document.addEventListener('pointerdown', () => { cancelledTap = active; cancel(); }, true);
+  window.addEventListener('keydown', cancel);
+  window.addEventListener('pagehide', cancel);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) cancel(); });
+  motion.addEventListener('change', () => { cancel(); start.disabled = motion.matches; });
+  start.disabled = motion.matches;
+  start.addEventListener('click', begin);
+</script>
+</html>

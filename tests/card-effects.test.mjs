@@ -101,20 +101,33 @@ test('PCでは権限APIがあってもボタン・許可要求・センサー監
   }
 });
 
-test('iPhone・デスクトップUAのiPadではボタンを表示し、有効化後に消す', async () => {
+test('iPhone・デスクトップUAのiPadはカードをタップしても許可画面を開かず、Gyroボタンだけで要求する', async () => {
   for (const device of [
     { userAgent: 'Mozilla/5.0 (iPhone)', platform: 'iPhone' },
     { userAgent: 'Mozilla/5.0 (Macintosh)', platform: 'MacIntel' },
   ]) {
     let requests = 0;
     const t = setup({ ...device, orientation: { requestPermission: async () => { requests++; return 'granted'; } } });
-    assert.ok(t.document.getElementById('gyro-btn'));
-    await t.effects.enableGyro();
+    const button = t.document.getElementById('gyro-btn');
+    assert.ok(button);
+    await t.container.emit('touchstart');
+    await t.container.emit('mousedown');
+    assert.equal(requests, 0);
+    assert.equal(t.window.listenerCount('deviceorientation'), 0);
+    await button.emit('click', { stopPropagation() {} });
     await t.effects.enableGyro();
     assert.equal(t.document.getElementById('gyro-btn'), undefined);
     assert.equal(requests, 1);
     assert.equal(t.window.listenerCount('deviceorientation'), 1);
   }
+});
+
+test('権限要求が不要な端末ではカードの最初の操作で傾きの監視を1回だけ開始する', async () => {
+  const t = setup();
+  assert.equal(t.document.getElementById('gyro-btn'), undefined);
+  await t.container.emit('touchstart');
+  await t.container.emit('mousedown');
+  assert.equal(t.window.listenerCount('deviceorientation'), 1);
 });
 
 test('モバイルの拒否・例外後はボタンで再試行でき、同時要求は重複しない', async () => {

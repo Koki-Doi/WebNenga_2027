@@ -1,6 +1,43 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { initHaptics } from '../js/haptics.js';
+import { createTimedHaptic, initHaptics, timedHapticMethod } from '../js/haptics.js';
+
+test('自動振動APIはスイッチの有無と独立に判定し、iPhone以外には適用しない', () => {
+  const document = { getElementById: () => null };
+  const navigator = { userAgent: 'iPhone Version/27.4' };
+  const method = () => timedHapticMethod({ document, navigator });
+  assert.equal(method(), null);
+  navigator.vibrate = () => true;
+  assert.equal(method(), 'vibrate');
+  navigator.playHaptics = () => {};
+  assert.equal(method(), 'playHaptics');
+  navigator.userAgent = 'Android';
+  assert.equal(method(), null);
+});
+
+test('振動APIが使えないiPhoneでも、代わりに音声出力を開かない', () => {
+  const pulse = { switch: true };
+  let audioCount = 0;
+  const win = {
+    document: { getElementById: () => pulse },
+    navigator: { userAgent: 'iPhone Version/27.2 Safari' },
+    AudioContext: class { constructor() { audioCount++; } },
+  };
+  win.webkitAudioContext = win.AudioContext;
+  for (const supportsSwitch of [true, false]) {
+    pulse.switch = supportsSwitch;
+    assert.equal(timedHapticMethod(win), null);
+    assert.equal(createTimedHaptic(win), null);
+  }
+  const calls = [];
+  win.navigator.playHaptics = (...args) => calls.push(args);
+  assert.equal(timedHapticMethod(win), 'playHaptics');
+  createTimedHaptic(win).fire(.8);
+  assert.deepEqual(calls, [['tick', .8]]);
+  delete win.navigator.playHaptics;
+  assert.equal(createTimedHaptic(win), null);
+  assert.equal(audioCount, 0);
+});
 
 function setup({ ua = 'Mozilla/5.0 (iPhone) Safari', platform = '', supported = true, reduced = false } = {}) {
   const pulse = { switch: supported, disabled: true };

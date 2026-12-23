@@ -4,10 +4,10 @@
 <h1>モデル形状の回帰確認</h1><pre id="results">実行中…</pre>
 <script type="module">
 import * as THREE from 'three';
-import { fanSectorGeometry, rodBetween, instancedRods, batchStaticMeshes, sharedGeometry } from '../js/gacha/model-geometry.js';
+import { fanSectorGeometry, sharedGeometry } from '../js/gacha/model-geometry.js';
 import { buildFanHand } from '../js/gacha/fan-hand.js';
-import { initWorld, W, setStartLamp, setGateCenterFlash, resetFx } from '../js/gacha/gacha-world.js';
-import { RACE_LAYOUT, courseCamera } from '../js/gacha/race-layout.js';
+import { initWorld, whenReady, W, resetFx, mirrorStand, setEnv, prepareTitles } from '../js/gacha/gacha-world.js';
+import { RACE_LAYOUT, RACE_CAMERA_TIMING, sweepCamera, entranceShot, gateX } from '../js/gacha/race-layout.js';
 const output = document.getElementById('results');
 const results = [];
 function check(name, run) {
@@ -16,7 +16,6 @@ function check(name, run) {
   output.textContent = results.join('\n');
 }
 function assert(value, message) { if (!value) throw new Error(message); }
-const material = new THREE.MeshBasicMaterial();
 check('扇面: 28折り、正面の法線、有限の頂点とUV', () => {
   const g = fanSectorGeometry(.13, .52, Math.PI / 9, Math.PI * 8 / 9, 28, .012);
   assert(g.attributes.position.count === 168, '頂点数');
@@ -25,32 +24,6 @@ check('扇面: 28折り、正面の法線、有限の頂点とUV', () => {
   for (let i = 0; i < g.attributes.normal.count; i++) assert(g.attributes.normal.getZ(i) > 0, '正面向き');
   assert(g.attributes.normal.getX(0) !== g.attributes.normal.getX(6), '隣り合う面に異なる陰影');
   g.dispose();
-});
-check('筋交い: 指定した両端に正しく接続する', () => {
-  const a = [1, 2, 3], b = [-2, 4, 1];
-  const rod = rodBetween(a, b, .02, material);
-  rod.updateMatrixWorld(true);
-  const start = new THREE.Vector3(0, -.5, 0).applyMatrix4(rod.matrixWorld);
-  const end = new THREE.Vector3(0, .5, 0).applyMatrix4(rod.matrixWorld);
-  assert(start.distanceTo(new THREE.Vector3(...a)) < 1e-6, '始点');
-  assert(end.distanceTo(new THREE.Vector3(...b)) < 1e-6, '終点');
-});
-check('格子: インスタンス数・境界球が正しい', () => {
-  const rods = instancedRods([[[0, 0, 0], [0, 2, 0]], [[1, 0, 0], [1, 2, 0]]], .01, material);
-  assert(rods.count === 2, '本数');
-  assert(rods.boundingSphere.radius > 1 && Number.isFinite(rods.boundingSphere.radius), '境界球');
-});
-check('静止部品の集約: 位置を保持し、透過FXと子グループを保持する', () => {
-  const group = new THREE.Group();
-  const geometry = new THREE.BoxGeometry(1, 1, 1);
-  for (let i = 0; i < 3; i++) { const m = new THREE.Mesh(geometry, material); m.position.x = i * 2; group.add(m); }
-  const fx = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ transparent: true }));
-  const pivot = new THREE.Group(); group.add(fx, pivot);
-  batchStaticMeshes(group);
-  const batch = group.children.find((c) => c.isInstancedMesh);
-  assert(batch?.count === 3 && group.children.includes(fx) && group.children.includes(pivot), '対象の選別');
-  const matrix = new THREE.Matrix4(); batch.getMatrixAt(2, matrix);
-  assert(matrix.elements[12] === 4, '元の位置');
 });
 check('静的形状キャッシュは同じ形状を再利用する', () => {
   const first = sharedGeometry('test:box', () => new THREE.BoxGeometry());
@@ -78,48 +51,87 @@ check('握り手: 5指の立体形状と法線が有限で、柄の前後を包�
   }
   assert(finger.geometry.boundingBox.min.z < -.02 && finger.geometry.boundingBox.max.z > .03, '柄を表裏から握る');
 });
-check('観客席の全形状がラチの外側にあり、カメラ・コースと交差しない', () => {
-  initWorld(document.createElement('canvas'));
+// 観客はシェーダーの中で席へ並べるので、形の範囲は建物だけで測る
+const standBounds = () => {
+  const bounds = new THREE.Box3();
   W.scene.updateMatrixWorld(true);
-  const bounds = new THREE.Box3().setFromObject(W.standG);
-  assert(bounds.min.x > RACE_LAYOUT.railX + 2, '屋根を含む観客席全体が走路から離れている');
-  assert(bounds.max.z - bounds.min.z > 150, '観客席はコース沿いに伸びる');
-  for (let i = 0; i <= 100; i++) {
-    const camera = courseCamera(i / 100);
-    assert(camera.px < bounds.min.x - 1, 'カメラが観客席を通過しない');
+  W.standG.traverse((o) => { if (o.isMesh && !o.geometry.isInstancedBufferGeometry) bounds.expandByObject(o); });
+  return bounds;
+};
+// 一度でも描いたシェーダーを控える
+const drawn = new Set(), GL = WebGL2RenderingContext.prototype;
+let program = null;
+const watch = (name, note) => { const real = GL[name]; GL[name] = function (...args) { note(args); return real.apply(this, args); }; };
+watch('useProgram', ([next]) => { program = next; });
+for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) watch(name, () => { drawn.add(program); });
+await initWorld(document.createElement('canvas'));
+setEnv('corridor');                                    // 残りは、廊下の上演中に組み上がる
+await Promise.all(['race', 'reveal'].map(whenReady));
+check('裏の組み立て: 上演中に組み上がった物は、今の場面に混ざらない', () => {
+  assert(W.corridorG.visible && !W.raceG.visible && !W.lampG.visible, '廊下だけが見えている');
+});
+check('裏の稽古: シェーダーはすべて正しく組み上がり、上演の前に一度は描いてある', () => {
+  const gl = W.renderer.getContext(), { programs } = W.renderer.info;
+  assert(programs.length > 40, `組み上がった数: ${programs.length}`);
+  for (const { program, name } of programs) {
+    assert(gl.getProgramParameter(program, gl.LINK_STATUS), `${name}: ${gl.getProgramInfoLog(program)}`);
+    assert(drawn.has(program), `${name}: まだ一度も描いていない`);
   }
-  const courseView = courseCamera(.7), standCenter = bounds.getCenter(new THREE.Vector3());
-  const forwardX = courseView.lx - courseView.px, forwardZ = courseView.lz - courseView.pz;
-  const screenRight = -forwardZ * (standCenter.x - courseView.px)
-    + forwardX * (standCenter.z - courseView.pz);
-  assert(screenRight < 0, '進行方向へ見ると観客席が画面左にある');
+});
+check('観客席の全形状がラチの外側にあり、カメラ・コースと交差しない', () => {
+  const bounds = standBounds(), [near] = RACE_LAYOUT.railX;
+  assert(bounds.min.x > near + 2, `屋根を含む観客席全体が走路から離れている: ${bounds.min.x.toFixed(1)}`);
+  assert(bounds.max.z - bounds.min.z > 150, '観客席はコース沿いに伸びる');
+  const end = RACE_CAMERA_TIMING.crowd + RACE_CAMERA_TIMING.course;
+  for (let i = 0; i <= 100; i++) assert(sweepCamera(end * i / 100).px < near, 'カメラは走路の側にいて、観客席を通過しない');
+  const view = sweepCamera(end), center = bounds.getCenter(new THREE.Vector3());
+  const screenRight = -(view.lz - view.pz) * (center.x - view.px) + (view.lx - view.px) * (center.z - view.pz);
+  assert(screenRight < 0, '振り向いて走路の先を見ると、観客席が画面左にある');
   assert(W.gatesG.position.x === 0 && W.gatesG.position.z === RACE_LAYOUT.gateZ, 'ゲートはコース内');
 });
-check('紙吹雪は空中に散り、落下後も床から生えない', () => {
-  W.confetti.place({ x: 0, y: 8, z: 20 }, { x: 16, y: 6, z: 20 });
-  W.confetti.set(true);
-  assert(W.confetti.items.length === 800, '十分な粒数');
-  assert(W.confetti.items.every((item) => item.p.y >= 2), '初期配置は空中');
-  W.confetti.update(20, 20);
-  assert(W.confetti.items.every((item) => item.p.y >= 2), '落下後も空中へ戻る');
-  W.confetti.set(false);
-});
-check('各ゲートの光は中央に来た房だけに出て、リセットで消える', () => {
-  setGateCenterFlash(.5262, 0);
-  assert(W.gateObjs.find((gate) => gate.n === 6).centerFlash.halo.material.opacity > .6, '中央の6番');
-  assert(W.gateObjs.find((gate) => gate.n === 5).centerFlash.halo.material.opacity === 0, '隣の5番');
+check('発走と登場のカットだけ、観客席を反対側へ鏡写しにし、次の場面では戻す', () => {
+  const home = standBounds(), axis = gateX(10);
+  mirrorStand(axis);
+  const mirrored = standBounds();
+  assert(Math.abs(mirrored.max.x - (axis * 2 - home.min.x)) < .01, '10番の房を中心に折り返す');
+  for (let t = 0; t <= .4; t += .02) assert(entranceShot(t).camera.px > mirrored.max.x + 3, 'カメラが観客席を通過しない');
   resetFx();
-  assert(W.gateObjs.every((gate) => gate.centerFlash.halo.material.opacity === 0), '残光を残さない');
+  assert(standBounds().min.x === home.min.x, '元の側へ戻る');
 });
-check('発走灯: 点灯状態を次のフェーズへ引き継ぎ、次回は消灯へ戻る', () => {
-  setStartLamp(true);
-  const litColor = W.lampMat.color.clone();
-  resetFx({ lampLit: true });
-  assert(W.lampG.visible && W.lampGlow.material.opacity > 0, '発走まで灯体と発光を維持');
-  assert(W.lampMat.color.equals(litColor), '点灯色を維持');
+check('紙吹雪: 置いた枚数だけを1回で描き、間引いても増えない', () => {
+  W.confetti.place({ x: 0, y: 8, z: 20 }, { x: 16, y: 6, z: 20 }, { count: 200 });
+  assert(W.confetti.mesh.geometry.instanceCount === 200, '指定した枚数');
+  W.confetti.thin(.5); assert(W.confetti.mesh.geometry.instanceCount === 100, '半分に間引く');
+  W.confetti.place({ x: 0, y: 8, z: 20 }, { x: 16, y: 6, z: 20 }, { count: 1e6 });
+  assert(W.confetti.mesh.geometry.instanceCount === W.confetti.count, '用意した枚数を超えない');
+  W.confetti.set(true); resetFx(); assert(!W.confetti.mesh.visible, 'リセットで消える');
+});
+check('扉の光: 全房が鉄色で始まり、光った房だけ正体が現れ、リセットで光が消える', () => {
+  for (const gate of W.gateObjs) W.revealGate(gate, false);
+  assert(W.gateObjs.every(({ leaves }) => leaves.every((leaf) => leaf.material === W.gateLeafMats.silver)), '全房が鉄色');
+  const sixth = W.gateObjs.findIndex(({ n }) => n === 6), last = W.gateObjs.find(({ isSSR }) => isSSR);
+  W.lightGate(0, 0, (i) => (i === sixth ? { glow: .9, spark: .5 } : { glow: 0, spark: 0 }), 800);
+  assert(W.gateGlow.levels.every((level, i) => (level.x > 0) === (i === sixth)), '6番だけが光る');
+  W.revealGate(last); assert(last.leaves.every((leaf) => leaf.material === W.gateLeafMats.rainbow), '10番は虹');
   resetFx();
-  assert(W.lampG.visible && W.lampGlow.material.opacity === 0, '次回は灯体を残して消灯');
-  W.composer.dispose(); W.renderer.dispose();
+  assert(!W.gateGlow.mesh.visible && !W.gateBursts.points.visible, '残光を残さない');
+  assert(W.gateObjs.every(({ doors }) => doors.every((door) => door.rotation.y === 0)), '扉は閉じている');
+});
+check('発走灯: 点いた状態は、次の場面へ持ち越さない', () => {
+  const brightness = () => { let value = null; W.lampG.traverse(({ material }) => { value ??= material?.uniforms?.glow?.value ?? null; }); return value; };
+  W.lightLamp(1); const lit = brightness();
+  resetFx(); const off = brightness();
+  assert(lit === null || (lit === 1 && off === 0), `点灯 ${lit} → 消灯 ${off}`);
+});
+check('セリフと確定画面: 文字の絵が用意され、後処理を通さずに描ける', () => {
+  prepareTitles();
+  for (const [env, update] of [['speech', () => W.speech.update(1)], ['reveal', () => W.result.update(2, 2)]]) {
+    setEnv(env); update();
+    assert(W.view === env && !W.raceG.visible && !W.corridorG.visible, `${env}: 3Dの場面を写さない`);
+  }
+  const { gl } = { gl: W.renderer.getContext() };
+  assert(gl.getError() === gl.NO_ERROR, 'WebGLのエラーがない');
+  setEnv('none'); W.composer.dispose(); W.renderer.dispose();
 });
 document.title = results.some((r) => r.startsWith('FAIL')) ? 'FAIL: モデル形状' : `PASS: モデル形状 ${results.length}件`;
 </script></html>

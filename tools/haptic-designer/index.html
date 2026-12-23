@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ハプティックデザインツール</title>
+  <link rel="stylesheet" href="./designer.css">
+</head>
+<body>
+  <main class="bench">
+    <header class="masthead">
+      <h1>ハプティック<wbr>デザイン<wbr>ツール</h1>
+      <p>動画の衝撃に合わせて打点を置き、iPhoneのスピーカーで手に響かせます。動画の音はそのまま流れます。</p>
+    </header>
+
+    <section class="stage" aria-labelledby="stage-title">
+      <h2 id="stage-title">動画</h2>
+      <div class="source">
+        <label class="pick" for="file">動画ファイルを選ぶ</label>
+        <input id="file" class="sr" type="file" accept="video/*">
+        <label class="shelf" id="shelfRow" hidden>
+          <span>PCにある動画</span>
+          <select id="shelf"></select>
+        </label>
+      </div>
+
+      <div class="screen">
+        <video id="video" playsinline preload="auto"></video>
+        <p id="empty">動画を選ぶと、ここに表示されます。</p>
+      </div>
+
+      <div class="transport">
+        <button id="play" type="button" class="primary" disabled>再生</button>
+        <output id="clock" for="seek">0:00.00 / 0:00.00</output>
+        <button id="mark" type="button" disabled>ここに打点を置く</button>
+      </div>
+      <label class="slider">
+        <span>再生位置</span>
+        <input id="seek" type="range" min="0" max="0" step="0.01" value="0" disabled>
+      </label>
+
+      <canvas id="strip" role="img" aria-label="タイムライン。打点は下の一覧からも選べます。"></canvas>
+      <div class="zoom">
+        <button id="wider" type="button" disabled>広く見る</button>
+        <button id="closer" type="button" disabled>細かく見る</button>
+        <span id="span"></span>
+      </div>
+      <p id="status" role="status"></p>
+    </section>
+
+    <div class="panels">
+      <section aria-labelledby="beats-title">
+        <h2 id="beats-title">打点 <span id="count"></span></h2>
+        <fieldset id="editor" disabled>
+          <legend>選んだ打点</legend>
+          <div class="row">
+            <label class="field">
+              <span>時刻（秒）</span>
+              <input id="beatTime" type="number" min="0" step="0.01" inputmode="decimal">
+            </label>
+            <button id="earlier" type="button">0.01秒早く</button>
+            <button id="later" type="button">0.01秒遅く</button>
+          </div>
+          <label class="slider">
+            <span>強さ <output id="beatStrengthOut" for="beatStrength"></output></span>
+            <input id="beatStrength" type="range" min="0.1" max="1" step="0.05" value="0.6">
+          </label>
+          <div class="row">
+            <button id="tryBeat" type="button">この強さで鳴らす</button>
+            <button id="remove" type="button">この打点を消す</button>
+          </div>
+        </fieldset>
+        <ol id="list" class="beats"></ol>
+        <p id="listEmpty" class="note">打点はまだありません。再生しながら「ここに打点を置く」を押すか、下の「音から打点を置く」を使います。</p>
+        <div class="row">
+          <button id="undo" type="button" disabled>元に戻す</button>
+          <button id="clear" type="button" disabled>すべて消す</button>
+        </div>
+        <p class="note keys">キーボードでは、スペースで再生と一時停止、Bで打点、左右の矢印で選んだ打点を0.01秒ずつ（Shiftを押すと0.1秒ずつ）動かし、Deleteで消します。</p>
+      </section>
+
+      <section aria-labelledby="auto-title">
+        <h2 id="auto-title">音から打点を置く</h2>
+        <p class="note">動画の音が急に大きくなる位置を探します。低い音の衝撃を優先します。</p>
+        <label class="slider">
+          <span>拾う細かさ <output id="sensitivityOut" for="sensitivity"></output></span>
+          <input id="sensitivity" type="range" min="0" max="1" step="0.05" value="0.5">
+        </label>
+        <button id="detect" type="button" class="primary" disabled>音から打点を置く</button>
+        <p class="note">いまの打点は置き換わります。「元に戻す」で戻せます。</p>
+      </section>
+
+      <section aria-labelledby="tone-title">
+        <h2 id="tone-title">鳴らし方</h2>
+        <label class="check">
+          <input id="enabled" type="checkbox" checked>
+          <span>打点を鳴らす（外すと動画の音だけになります）</span>
+        </label>
+        <label class="slider">
+          <span>音の高さ <output id="hzOut" for="hz"></output></span>
+          <input id="hz" type="range" min="40" max="400" step="5">
+        </label>
+        <fieldset class="pitches">
+          <legend>高さを選んで鳴らす（Hz）</legend>
+          <div class="row" id="pitches"></div>
+        </fieldset>
+        <fieldset class="shapes">
+          <legend>波の形</legend>
+          <label><input type="radio" name="drive" value="0"><span>なめらか</span></label>
+          <label><input type="radio" name="drive" value="2"><span>中間</span></label>
+          <label><input type="radio" name="drive" value="8"><span>角ばった</span></label>
+        </fieldset>
+        <p class="note">高さや形を変えると、その設定で1打鳴らします。同じ長さで鳴らすので、手にいちばん響く組み合わせを比べられます。角を立てるほど揺らす力は増えますが、ブザーのような音も大きくなります。</p>
+        <label class="slider">
+          <span>タイミング補正 <output id="offsetOut" for="offset"></output></span>
+          <input id="offset" type="range" min="-200" max="200" step="10" value="0">
+        </label>
+        <p class="note">打点が映像より遅く感じるときはマイナスへ、早く感じるときはプラスへ動かします。</p>
+        <button id="tryTone" type="button">この設定で1打鳴らす</button>
+        <fieldset class="feel" id="feel" hidden>
+          <legend>感じたことをPCに記録する</legend>
+          <div class="row" role="group" aria-labelledby="feelHand" data-about="手への響き">
+            <span id="feelHand">手への響き</span>
+            <button type="button" data-feel="よく響く">よく響く</button>
+            <button type="button" data-feel="弱い">弱い</button>
+            <button type="button" data-feel="感じない">感じない</button>
+          </div>
+          <div class="row" role="group" aria-labelledby="feelBuzz" data-about="ブザーの音">
+            <span id="feelBuzz">ブザーの音</span>
+            <button type="button" data-feel="気にならない">気にならない</button>
+            <button type="button" data-feel="目立つ">目立つ</button>
+          </div>
+          <p id="feelOut" class="note" role="status">押したときの高さと形、動画を再生していたかを一緒に記録します。</p>
+        </fieldset>
+      </section>
+
+      <section aria-labelledby="save-title">
+        <h2 id="save-title">保存と書き出し</h2>
+        <p id="saved" class="note" role="status"></p>
+        <div class="stack">
+          <button id="reload" type="button" hidden>PCに保存した最新を読み込む</button>
+          <button id="overwrite" type="button" hidden>この画面の内容でPCを上書きする</button>
+          <button id="saveJson" type="button" disabled>デザインをファイルに保存</button>
+          <label class="pick" for="open">デザインを読み込む</label>
+          <input id="open" class="sr" type="file" accept=".json,.ahap,application/json">
+          <button id="saveAhap" type="button" disabled>AHAPを書き出す</button>
+          <button id="saveWav" type="button" disabled>打点の音をWAVで書き出す</button>
+        </div>
+        <p class="note">WAVは打点の音だけを収めた音声です。動画編集ソフトで元の音声に重ねると、どの再生アプリでも同じ位置で鳴ります。</p>
+        <p id="reporting" class="note" hidden>iPhoneでの動きをPCで確かめられるよう、この画面の再生・試し打ち・音声出力の状態・エラーを、配信しているPCの画面に表示します。PCの外には送りません。</p>
+      </section>
+    </div>
+  </main>
+
+  <script type="module" src="./designer.js"></script>
+</body>
+</html>

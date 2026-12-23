@@ -1,0 +1,171 @@
+/* 生成りの紙に朱の印を押す、という年賀状側の語彙をタイムラインに使う。
+   目立たせるのは打点の印だけにして、操作部は静かに保つ。
+   地の色と朱は、同じ触覚の試験ページ（tests/ios-haptics.html）の #faf7f1 と #97251d をそのまま使う。
+   文字の大きさは 本文1rem → 見出し1.25〜1.375rem → 題1.5〜1.75rem の3段。 */
+:root {
+  --paper: #faf7f1;
+  --sheet: #fff;
+  --ink: #221d1a;
+  --muted: #5c5148;
+  --rule: #d7cfc4;
+  --seal: #97251d;
+  --focus: #1f4fbf;
+  --serif: "Hiragino Mincho ProN", "Yu Mincho", serif;
+  --sans: "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+/* iPhoneを横にしたとき、Safariが文字だけを大きくして行が崩れるのを防ぐ。拡大の操作は妨げない。 */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 1rem/1.7 var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.bench { margin: 0 auto; max-width: 36rem; padding: 0 1.25rem 4rem; }
+.masthead { padding-top: 1.75rem; }
+/* 題は13文字。幅360px以上では1行に収まる。それより狭い画面では、語の切れ目でだけ折り返す。 */
+.masthead h1 { margin: 0; font: 700 clamp(1.5rem, 6.6vw, 1.75rem)/1.35 var(--serif); word-break: keep-all; text-wrap: balance; }
+.masthead p { margin: .5rem 0 0; color: var(--muted); }
+
+section { padding-top: 2rem; }
+.panels section { margin-top: 2rem; border-top: 1px solid var(--rule); }
+/* 区切りの見出しは明朝で一回り大きくし、同じ太さの項目名（ゴシック1rem）と見分けられるようにする。 */
+h2 { margin: 0 0 .75rem; font: 700 1.25rem/1.4 var(--serif); }
+h2 span { color: var(--muted); font: 400 1rem/1.4 var(--sans); }
+p { margin: .5rem 0; }
+.note { color: var(--muted); }
+
+/* 操作部品。指で押す大きさ（44px）を下限にする。 */
+button, .pick, select, input[type="number"] {
+  min-height: 2.75rem;
+  border: 2px solid var(--seal);
+  border-radius: 6px;
+  background: var(--sheet);
+  color: var(--seal);
+  font-family: inherit;
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+button, .pick { padding: .5rem 1rem; cursor: pointer; }
+/* 「0.01秒早く」や「ここに打点を置く」は続けて押す。iPhoneで、2度押しが画面の拡大にならないようにする。
+   2本指での拡大はそのまま使える。 */
+button, label, select, input { touch-action: manipulation; }
+.pick { display: inline-flex; align-items: center; justify-content: center; }
+button.primary { background: var(--seal); color: #fff; }
+button:disabled { border-color: var(--rule); background: transparent; color: #70655c; cursor: default; }
+button.primary:disabled { border-color: #70655c; background: #70655c; color: #fff; }
+select, input[type="number"] { padding: .25rem .5rem; color: var(--ink); font-weight: 400; border-color: #70655c; }
+input[type="number"] { width: 7rem; }
+input[type="range"] { width: 100%; height: 2.75rem; margin: 0; accent-color: var(--seal); }
+input[type="checkbox"], input[type="radio"] { width: 1.5rem; height: 1.5rem; margin: 0; accent-color: var(--seal); flex: none; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+/* ファイル選択は見えない入力欄が受け持つ。フォーカスは手前のラベルに示す。 */
+.pick:has(+ .sr:focus-visible) { outline: 3px solid var(--focus); outline-offset: 3px; }
+
+.row, .zoom, .transport { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+.row { margin: .75rem 0; }
+.stack { display: grid; gap: .75rem; }
+.slider { display: block; margin: .75rem 0 0; }
+.slider > span, .field > span, .shelf > span { display: block; font-weight: 700; }
+.slider output { font-weight: 400; color: var(--muted); }
+.check { display: flex; gap: .75rem; align-items: flex-start; min-height: 2.75rem; padding: .5rem 0; }
+fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+legend { padding: 0; font-weight: 700; }
+fieldset:disabled { opacity: .55; }
+
+/* 動画とタイムライン */
+.source { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; align-items: flex-end; }
+/* 長いファイル名でも、選択欄が画面の幅を超えないようにする。 */
+.shelf { min-width: 0; max-width: 100%; }
+.shelf select { display: block; max-width: 100%; text-overflow: ellipsis; }
+.screen { position: relative; margin: 1rem 0 .75rem; background: #1b1714; border-radius: 6px; overflow: hidden; }
+.screen video { display: block; width: 100%; max-height: 46vh; }
+.screen video:not([src]) { height: 9rem; }
+#empty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 1rem; color: #f2ece4; text-align: center; }
+#empty[hidden] { display: none; }
+.transport { justify-content: space-between; }
+#clock { font-weight: 700; }
+#strip { display: block; width: 100%; height: 8.5rem; margin-top: .75rem; background: var(--sheet); border: 1px solid #857869; border-radius: 6px; touch-action: pan-y; cursor: pointer; }
+.zoom { margin-top: .5rem; }
+.zoom span { color: var(--muted); }
+#status { min-height: 1.7em; font-weight: 700; }
+
+/* 打点の一覧 */
+#editor { margin-bottom: .75rem; padding: .75rem 1rem 1rem; background: var(--sheet); border: 1px solid var(--rule); border-radius: 6px; }
+/* 見出しは枠線の上ではなく、枠の中に置く。 */
+#editor legend { float: left; width: 100%; }
+#editor legend + .row { clear: both; }
+.field { display: block; }
+.beats { position: relative; margin: 0; padding: 0; list-style: none; max-height: 15rem; overflow-y: auto; border-top: 1px solid var(--rule); }
+.beats:empty { display: none; }
+.beats li { border-bottom: 1px solid var(--rule); }
+.beats button { display: flex; justify-content: space-between; width: 100%; padding: .5rem .75rem; border: 0; border-radius: 0; background: transparent; color: var(--ink); font-weight: 400; text-align: left; }
+.beats button[aria-pressed="true"] { background: var(--seal); color: #fff; font-weight: 700; }
+.beats button:focus-visible { outline-offset: -3px; }
+/* キーボードの案内は、キーボードのある広い画面でだけ出す。 */
+.keys { display: none; }
+.pitches { margin-top: .75rem; }
+.pitches .row { margin: .25rem 0 0; gap: .5rem; }
+.pitches button { min-width: 3.5rem; padding: .5rem .25rem; }
+.pitches button[aria-pressed="true"] { background: var(--seal); color: #fff; }
+/* 感じたことの記録。項目名を1行に置き、その下に答えのボタンを並べる。 */
+.feel { margin-top: 1.5rem; }
+.feel .row { margin: .5rem 0 0; gap: .5rem; }
+.feel .row > span { flex: 1 1 100%; }
+.shapes { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; margin-top: 1rem; }
+.shapes legend { margin-bottom: .25rem; }
+.shapes label { display: flex; gap: .5rem; align-items: center; min-height: 2.75rem; }
+
+/* 電話の幅では、時刻の欄を1行に、前後へ動かすボタン2つを次の行に並べる。 */
+@media (max-width: 30rem) {
+  #editor .field { flex: 1 1 100%; }
+}
+
+/* 広い画面では、左に動画とタイムライン、右に題と設定を置く。 */
+@media (min-width: 62rem) {
+  .bench {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(21rem, 1fr);
+    grid-template-areas: "stage masthead" "stage panels";
+    column-gap: 3rem;
+    align-items: start;
+    max-width: 78rem;
+    padding: 0 2rem 4rem;
+  }
+  .masthead { grid-area: masthead; padding-top: 2rem; }
+  h2 { font-size: 1.375rem; }
+  .stage { grid-area: stage; }
+  .panels { grid-area: panels; }
+  .keys { display: block; }
+  /* 動画の上下の部品を1行ずつに収め、浮いた高さを動画に回す。 */
+  .source { flex-wrap: nowrap; }
+  .source .pick { flex: none; }
+  .stage .slider { display: flex; align-items: center; gap: .75rem; }
+  .stage .slider > span { flex: none; }
+  .stage .slider input { flex: 1 1 0; min-width: 0; }
+  /* 低い画面では動画を小さく抑え、タイムラインまでを少ない送りで見られるようにする。 */
+  .screen video { max-height: 10rem; }
+}
+/* 高さに余裕のある画面では、左側を画面の高さにそろえて留め、設定を送っても動画とタイムラインが見えるようにする。
+   ほかの部品が使った残りの高さを、すべて動画の枠に渡す。動画以外で約33rem使うので、
+   動画の枠が9remを保て、状態表示が2行になっても収まる45remから留める。 */
+@media (min-width: 62rem) and (min-height: 45rem) {
+  .stage {
+    position: sticky;
+    top: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
+    height: 100vh;
+    height: 100dvh;
+    padding-bottom: .5rem;
+  }
+  .screen { min-height: 9rem; }
+  .screen video, .screen video:not([src]) { position: absolute; inset: 0; width: 100%; height: 100%; max-height: none; object-fit: contain; }
+}

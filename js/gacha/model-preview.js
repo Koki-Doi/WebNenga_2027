@@ -1,200 +1,197 @@
+// 模型室（model-preview.html）: 演出の模型とカメラワークを、止めたり回したりして確かめるページ。
+// カメラ・光・紙吹雪は本編（gacha-phases.js）の場面をそのまま借り、時計だけをスライダーで動かす。
+// ここ専用の再現は持たないので、本編を直せば模型室の画も揃う
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { W, initWorld, setEnv, resetFx, setStartLamp, setGateCenterFlash, buildFan3D, buildHagaki } from './gacha-world.js';
+import {
+  W, initWorld, whenReady, setEnv, resetFx, showHagaki, useSpareFace, prepareTitles, resultCamera, applyCamera, updateWorldFx, renderFrame,
+} from './gacha-world.js';
 import { GACHA, state } from './gacha-state.js';
-import { corridorChase } from './corridor-camera.js';
-import { crowdCamera, courseCamera, gateWideCamera, gatePassCamera, sampleRaceSequence, RACE_SEQUENCE_DURATION } from './race-layout.js';
+import { makePhases } from './gacha-phases.js';
+import { setDoor } from './corridor-model.js';
+import { SPEECH_TIMING } from './speech-layout.js';
+import { TITLE_FONT } from './title-art.js';
 
-const canvas = document.getElementById('model-canvas');
-const status = document.getElementById('model-status');
-const opening = document.getElementById('opening');
+const $ = (id) => document.getElementById(id);
+const canvas = $('model-canvas'), status = $('model-status'), opening = $('opening'), travel = $('travel'), play = $('play-sequence');
+
+// eye/target: 自由に回して眺める模型 / phases: 本編の場面（at は最初に見せる位置 0–1） / flat: 平らに描いた画
 const scenes = {
-  fan: { number: '01', title: '迎春の扇', description: '折り目、親骨、要。光と角度で確かめる。', eye: [0, .12, 1.6], target: [0, .09, 0] },
-  corridor: { number: '02', title: '迎賓の扉', description: '赤茶の鏡板と真鍮の取っ手。あたたかな光の廊下。', eye: [0, 2.7, -5], target: [0, 2.5, -13] },
-  race: { number: '03', title: 'スタートゲート', description: '緑の鋳鉄、銀の格子。ゲートの向こうには青空。', camera: gateWideCamera, progress: 1 },
-  crowd: { number: '04', title: 'スタンドの歓声', description: '観客席を正面から。右へ流れ、終わり際に走路へ振り向きはじめる。', camera: crowdCamera, progress: .5 },
-  course: { number: '05', title: '空へひらくコース', description: '観客席から振り向いて、芝と空へ。視点のつながりを確認。', camera: courseCamera, progress: 1 },
-  sequence: { number: '07', title: 'カメラと白い光', description: '観客席 → 旋回・加速 → 白光 → ゲート全景。実際の速度で再生。', camera: (p) => sampleRaceSequence(p * RACE_SEQUENCE_DURATION), progress: 0 },
-  card: { number: '06', title: '一枚の年賀状', description: '表から裏へ。想いを届ける、一枚の紙。', eye: [.35, .25, 2.6], target: [0, 0, 0] },
-  dash: { number: '08', title: '扉へ向かう年賀状', description: 'カメラは追い越さず、年賀状が先に扉へ。距離と速度を確認。', camera: (p) => corridorChase(p).camera, progress: .35 },
-  gatePan: { number: '09', title: 'ゲートを横切る視線', description: '1番から10番まで、房の装飾と番号を追う。', camera: gatePassCamera, progress: .5 },
-  lamp: { number: '10', title: '発走灯', description: '消灯から赤点灯へ。支柱とゲートの位置関係も確認。', camera: () => {
-    const L = W.lampPos;
-    return { px: L.x + .85, py: L.y - 1.45, pz: L.z + 2.9,
-      lx: L.x - .1, ly: L.y + .12, lz: L.z - .4, fov: 40, roll: 0 };
-  }, progress: 0 },
+  fan: { title: '迎春の扇', description: '折り目、親骨、要。光と角度で確かめる。', eye: [0, .12, 1.6], target: [0, .09, 0], show: () => { W.fan3d.visible = true; } },
+  corridor: { title: '迎賓の扉', description: '栗色の扉と金の唐草、壁の灯り。扉の隙間から光があふれる。', phases: ['doorOpen'], at: 0, bare: true, doors: true },
+  race: { title: 'スタートゲート', description: '緑の鋳鉄、銀の格子。金と虹の扉の位置もここで分かる。', phases: ['gateWide'], at: 1, revealed: true, doors: true },
+  crowd: { title: 'スタンドの歓声', description: '観客席を正面から望遠で。右へ流れ、終わり際に走路へ振り向きはじめる。', phases: ['crowd'], at: .5 },
+  course: { title: '空へひらくコース', description: '観客席から振り向いて、芝と空へ。視点のつながりを確認。', phases: ['sky'], at: 1 },
+  card: { title: '一枚の年賀状', description: '表から裏へ。想いを届ける、一枚の紙。', eye: [.35, .25, 2.6], target: [0, 0, 0], show: () => showHagaki(true) },
+  sequence: { title: '観客席からゲートへ', description: '観客席 → 旋回 → 白い光 → ゲート全景。', phases: ['crowd', 'sky', 'whiteflash', 'gateWide'], at: .12 },
+  dash: { title: '扉へ向かう年賀状', description: 'カメラは追い越さず、年賀状が先に扉へ。距離と速度を確認。', phases: ['dash', 'doorOpen'], at: .35 },
+  gatePan: { title: 'ゲートを横切る視線', description: '1番から10番まで。扉が光った瞬間に、銀・金・虹の正体が現れる。', phases: ['gatePass'], at: .5 },
+  lamp: { title: '発走灯', description: '看板の下の灯りが、消灯から赤へ。', phases: ['lamp'], at: 1 },
+  launch: { title: '虹の扉から発走', description: '扉の向こうで待つ影 → 扉を破って、レンズへ駆け込むまで。', phases: ['goldGate', 'run'], at: .3 },
+  speech: { title: '新年のセリフ', description: '閃光が走り、文字が焼き付く。最後は光り物が舞い上がる。', at: .5, flat: {
+    env: 'speech', seconds: SPEECH_TIMING.tap + SPEECH_TIMING.exit,
+    seek: (t) => W.speech.update(Math.min(t, SPEECH_TIMING.tap), Math.max(0, (t - SPEECH_TIMING.tap) / SPEECH_TIMING.exit)),
+  } },
+  result: { title: '名前の帯と三つの星', description: '閃光とともに虹色の帯が走り、星が一つずつ着地する。', at: 1, flat: {
+    env: 'reveal', seconds: 2,
+    seek: (t) => {
+      showHagaki(true);
+      W.hagaki.position.y = 1.5; W.hagaki.rotation.y = Math.PI; W.hagaki.scale.setScalar(W.result.update(t, t).scale);
+      Object.assign(W.camState, resultCamera(1.5));
+    },
+  } },
 };
+const names = Object.keys(scenes);
 
 try {
-  initWorld(canvas);
   // 専用プレビューは実際のカードや共有URLを読み込まず、サンプルだけを表示。
-  await Promise.all([buildFan3D(), buildHagaki(GACHA.card)]);
-  W.bloomPass.enabled = false;
-  W.gradePass.enabled = false;
+  await initWorld(canvas);
+  await Promise.all(['race', 'reveal'].map(whenReady));
+  await Promise.all([0, 1].map(useSpareFace));      // ここには実物のカードが無い
+  W.renderer.info.autoReset = false;        // 後処理の各段も含めて、1フレームぶんを数える
   const controls = new OrbitControls(W.camera, canvas);
-  controls.enableDamping = true;
   controls.minDistance = .4;
-  controls.maxDistance = 40;
-  let current = 'fan';
-  let playbackStart = null;
-  const originalWireframes = new Map();
-  W.scene.traverse((object) => {
-    const materials = Array.isArray(object.material) ? object.material : [object.material];
-    for (const material of materials) {
-      if (material && 'wireframe' in material) originalWireframes.set(material, material.wireframe);
+  const phases = makePhases();
+  let current = 'fan', reel = [], shown = null, playing = null;
+
+  // 本編の場面のうち、準備（同期の部分）だけを走らせて時計を受け取る。時間は勝手に進まない
+  function borrow(name) {
+    const never = new Promise(() => { });
+    let take = null;
+    const tw = (clock, { seconds, duration }) => {
+      const from = clock.seconds;
+      take = { name, duration, at: -1, seek(t) { this.at = t; clock.seconds = from + (seconds - from) * t / duration; state.frame(0, t); } };
+      return never;
+    };
+    phases.find((phase) => phase.name === name).enter({ cancelled: false, impact() { }, wait: () => never, tap: () => never, tw });
+    return take;
+  }
+  const total = () => scenes[current].flat?.seconds ?? reel.reduce((sum, { duration }) => sum + duration, 0);
+  const progress = () => Number(travel.value) / 100;
+
+  // スライダーの位置の画にする。場面をまたぐときと、時間を戻すときは、場面の準備からやり直す
+  function seek() {
+    const scene = scenes[current], seconds = progress() * total();
+    if (scene.flat) { prepareTitles(); scene.flat.seek(seconds); }
+    else {
+      let index = 0, local = seconds;
+      while (index < reel.length - 1 && local >= reel[index].duration) local -= reel[index++].duration;
+      if (shown?.name !== reel[index].name || local < shown.at) shown = borrow(reel[index].name);
+      shown.seek(Math.min(local, shown.duration));
+      if (scene.bare) { showHagaki(false); state.trail = 0; }
+      if (scene.revealed) for (const gate of W.gateObjs) W.revealGate(gate);
+      if (scene.doors && Number(opening.value)) openDoors();
     }
-  });
+    applyCamera(0);
+    controls.target.set(W.camState.lx, W.camState.ly, W.camState.lz);
+    $('travel-value').textContent = `${seconds.toFixed(2)} / ${total().toFixed(2)}秒`;
+  }
+  function openDoors() {
+    const angle = Number(opening.value) / 100 * Math.PI * .48;
+    if (current === 'corridor') setDoor(W, { left: angle, right: angle });
+    else for (const { doors: [left, right] } of W.gateObjs) { left.rotation.y = -angle; right.rotation.y = angle; }
+  }
+  function resetView() {
+    const { eye, target } = scenes[current];
+    if (!eye) { seek(); return; }
+    W.camera.fov = 50; W.camera.updateProjectionMatrix();
+    controls.target.set(...target);
+    const offset = new THREE.Vector3(...eye).sub(controls.target).multiplyScalar(Math.max(1, .85 / W.camera.aspect));
+    W.camera.position.copy(controls.target).add(offset);
+  }
+  function stop() { playing = null; play.textContent = '本編の速さで再生 ▶'; }
+
   function resize() {
     const { width, height } = canvas.parentElement.getBoundingClientRect();
-    const portrait = document.getElementById('portrait').checked;
-    const sw = portrait ? Math.min(width, height * 9 / 16) : width;
-    const sh = portrait ? sw * 16 / 9 : height;
-    canvas.style.width = `${sw}px`;
-    canvas.style.height = `${sh}px`;
-    canvas.style.left = `${(width - sw) / 2}px`;
-    canvas.style.top = `${(height - sh) / 2}px`;
+    const portrait = $('portrait').checked || !!scenes[current].flat;      // 平らな画は縦長の画面に合わせて描いてある
+    const sw = portrait ? Math.min(width, height * 9 / 16) : width, sh = portrait ? sw * 16 / 9 : height;
+    Object.assign(canvas.style, { width: `${sw}px`, height: `${sh}px`, left: `${(width - sw) / 2}px`, top: `${(height - sh) / 2}px` });
     W.renderer.setSize(sw, sh, false);
     W.composer.setSize(sw, sh);
     W.camera.aspect = sw / sh;
     W.camera.updateProjectionMatrix();
   }
-  const observer = new ResizeObserver(resize);
-  observer.observe(canvas.parentElement);
+  new ResizeObserver(resize).observe(canvas.parentElement);
   // initWorld の縦長ステージ用 resize 後にプレビューのアスペクトへ戻す。
   window.addEventListener('resize', resize);
-  function resetView() {
-    if (scenes[current].camera) {
-      const progress = Number(document.getElementById('travel').value) / 100;
-      const cs = scenes[current].camera(progress);
-      if (current === 'sequence') {
-        const atCrowd = cs.shot === '観客席';
-        W.amb.intensity = atCrowd ? .82 : .68;
-        W.amb.color.set(atCrowd ? 0xe7f2ff : 0xffffff);
-        W.key.intensity = atCrowd ? 1.08 : 1.05;
-      }
-      if (current === 'dash') {
-        const chase = corridorChase(progress);
-        W.hagaki.position.set(chase.cardX, 1.62, chase.cardZ);
-      }
-      if (current === 'lamp') setStartLamp(progress >= .5);
-      if (current === 'gatePan') setGateCenterFlash(progress, performance.now() / 1000);
-      // 本編と同じ: 画面全体の白(whiteout)と、空だけの白(skyWhite)
-      W.whiteoutPass.enabled = (cs.whiteout ?? 0) > 0 || (cs.skyWhite ?? 0) > 0;
-      W.whiteoutPass.uniforms.amount.value = 0;
-      W.whiteoutPass.uniforms.flatAmount.value = cs.whiteout ?? 0;
-      W.whiteoutPass.uniforms.sky.value = cs.skyWhite ?? 0;
-      W.camera.position.set(cs.px, cs.py, cs.pz);
-      W.camera.fov = cs.fov;
-      W.camera.updateProjectionMatrix();
-      controls.target.set(cs.lx, cs.ly, cs.lz);
-      controls.update();
-      return;
-    }
-    W.camera.fov = 50;
-    W.camera.updateProjectionMatrix();
-    controls.target.set(...scenes[current].target);
-    const offset = new THREE.Vector3(...scenes[current].eye).sub(controls.target);
-    if (!scenes[current].fixed) offset.multiplyScalar(Math.max(1, .85 / W.camera.aspect));
-    W.camera.position.copy(controls.target).add(offset);
-    controls.update();
-  }
+
   function selectScene(name) {
     current = name;
-    playbackStart = null;
-    controls.maxDistance = scenes[name].camera ? 150 : 40;
-    controls.enableDamping = !scenes[name].camera;
-    document.getElementById('play-sequence').hidden = name !== 'sequence';
-    document.getElementById('play-sequence').textContent = '演出を再生 ▶';
+    const scene = scenes[name], timed = !scene.eye;
+    stop();
+    shown = null;
+    reel = (scene.phases ?? []).map(borrow);
     resetFx();
-    setEnv(name === 'fan' || name === 'card' ? 'reveal' : name === 'corridor' || name === 'dash' ? 'corridor' : 'race');
-    W.gatesG.visible = true;
-    W.raceRails.visible = name !== 'gatePan' && name !== 'lamp';
-    W.revealG.visible = false;
-    W.scene.background = new THREE.Color(name === 'corridor' || name === 'dash' ? 0x684334 : 0xe7ece5);
-    W.fan3d.visible = name === 'fan';
-    W.hagaki.visible = name === 'card' || name === 'dash';
-    W.bloomPass.enabled = name === 'sequence' || name === 'gatePan';
-    W.gradePass.enabled = name === 'sequence' || name === 'gatePan';
-    if (name === 'sequence' || name === 'gatePan') {
-      W.confetti.place(name === 'gatePan' ? { x: 0, y: 7, z: -2 } : { x: 2, y: 8, z: 45 },
-        name === 'gatePan' ? { x: 16, y: 5, z: 6 } : { x: 20, y: 6, z: 40 });
-      W.confetti.set(true);
-      W.sparkles.set(true);
-      for (const penlight of W.penlights) penlight.set(true);
+    setEnv(scene.flat?.env ?? 'none');
+    showHagaki(false);
+    if (scene.eye) {
+      // 模型だけを、無地の台の上で、色を変えずに見る
+      W.scene.background = new THREE.Color(0xe7ece5);
+      state.bloom = 0;
+      W.key.color.set(0xffffff); W.key.position.set(-2, 3, 4); W.key.intensity = 1.2;
+      W.amb.color.set(0xffffff); W.amb.intensity = .85;
+      scene.show();
     }
-    if (name === 'fan' || name === 'card') {
-      W.key.position.set(-2, 3, 4); W.key.intensity = 1.2;
-      W.amb.intensity = .85;
-    }
-    document.getElementById('scene-title').textContent = scenes[name].title;
-    document.getElementById('scene-number').textContent = `${scenes[name].number} / 10`;
-    document.getElementById('scene-description').textContent = scenes[name].description;
-    for (const button of document.querySelectorAll('[data-scene]')) {
-      button.setAttribute('aria-pressed', String(button.dataset.scene === name));
-    }
-    opening.disabled = name !== 'corridor' && name !== 'race';
+    controls.enabled = !scene.flat;
+    controls.enableDamping = !timed;
+    controls.maxDistance = timed ? 200 : 40;
+    $('scene-title').textContent = scene.title;
+    $('scene-number').textContent = `${String(names.indexOf(name) + 1).padStart(2, '0')} / ${names.length}`;
+    $('scene-description').textContent = scene.description;
+    for (const button of document.querySelectorAll('[data-scene]')) button.setAttribute('aria-pressed', String(button.dataset.scene === name));
+    opening.disabled = !scene.doors;
     opening.value = 0;
-    document.getElementById('opening-value').textContent = '0%';
-    document.getElementById('travel-controls').hidden = !scenes[name].camera;
-    document.getElementById('travel').value = (scenes[name].progress ?? 1) * 100;
-    document.getElementById('travel-value').textContent = `${document.getElementById('travel').value}%`;
+    $('opening-value').textContent = '0%';
+    $('travel-controls').hidden = play.hidden = !timed;
+    travel.value = (scene.at ?? 0) * 100;
+    resize();
     resetView();
   }
-  for (const button of document.querySelectorAll('[data-scene]')) {
-    button.addEventListener('click', () => selectScene(button.dataset.scene));
-  }
-  opening.addEventListener('input', () => {
-    const angle = Number(opening.value) / 100 * Math.PI * .48;
-    const doors = current === 'corridor' ? [[W.doorL, W.doorR]] : W.gateObjs.map((g) => g.doors);
-    for (const [left, right] of doors) { left.rotation.y = -angle; right.rotation.y = angle; }
-    document.getElementById('opening-value').textContent = `${opening.value}%`;
+
+  for (const button of document.querySelectorAll('[data-scene]')) button.addEventListener('click', () => selectScene(button.dataset.scene));
+  opening.addEventListener('input', () => { stop(); openDoors(); $('opening-value').textContent = `${opening.value}%`; });
+  travel.addEventListener('input', () => { stop(); seek(); });
+  play.addEventListener('click', () => {
+    if (playing) { stop(); return; }
+    if (progress() >= 1) travel.value = 0;
+    playing = { since: performance.now(), from: progress() };
+    play.textContent = '止める ■';
   });
-  document.getElementById('wireframe').addEventListener('change', (event) => {
-    for (const [material, original] of originalWireframes) material.wireframe = event.target.checked || original;
+  // 手で回しはじめたら、レンズの光やブラー（決まった視点のための効果）は外して模型を見せる
+  controls.addEventListener('start', () => {
+    stop();
+    Object.assign(state, { flare: null, dazzle: null, radial: 0, whiteFlat: 0, skyWhite: 0, glare: 0 });
   });
-  document.getElementById('reset-view').addEventListener('click', resetView);
-  document.getElementById('portrait').addEventListener('change', () => { resize(); resetView(); });
-  document.getElementById('play-sequence').addEventListener('click', () => {
-    playbackStart = performance.now();
-    document.getElementById('play-sequence').textContent = '最初から再生 ↺';
+  const wireframes = new Map();
+  $('wireframe').addEventListener('change', ({ target }) => {
+    W.scene.traverse(({ material }) => { for (const m of [].concat(material ?? [])) if ('wireframe' in m && !wireframes.has(m)) wireframes.set(m, m.wireframe); });
+    for (const [material, original] of wireframes) material.wireframe = target.checked || original;
   });
-  document.getElementById('travel').addEventListener('input', (event) => {
-    playbackStart = null;
-    document.getElementById('travel-value').textContent = `${event.target.value}%`;
-    resetView();
-  });
-  resize();
+  $('reset-view').addEventListener('click', () => { stop(); resetView(); });
+  $('portrait').addEventListener('change', () => { resize(); resetView(); });
+
   selectScene('fan');
-  let frames = 0;
-  W.renderer.setAnimationLoop(() => {
-    if (document.hidden) return;
-    if (playbackStart !== null) {
-      const progress = Math.min(1, (performance.now() - playbackStart) / (RACE_SEQUENCE_DURATION * 1000));
-      document.getElementById('travel').value = progress * 100;
-      document.getElementById('travel-value').textContent = `${Math.round(progress * 100)}%`;
-      resetView();
-      if (progress === 1) playbackStart = null;
+  // 丸ゴシックが届いたら、文字の画を描き直す
+  document.fonts.load(`900 40px ${TITLE_FONT}`, `${GACHA.speech.join('')}${GACHA.epithet}${GACHA.card.s}`).then(() => { if (scenes[current].flat && !playing) seek(); }).catch(() => { });
+
+  let frames = 0, last = performance.now();
+  W.renderer.setAnimationLoop((now) => {
+    if (document.hidden) { last = now; return; }
+    const dt = Math.min(.05, (now - last) / 1000), t = now / 1000;
+    last = now;
+    if (playing) {
+      travel.value = Math.min(100, (playing.from + (now - playing.since) / 1000 / total()) * 100);
+      seek();
+      if (progress() >= 1) stop();
     }
-    controls.update();
-    if (current === 'sequence' || current === 'gatePan') {
-      const now = performance.now() / 1000;
-      W.confetti.update(1 / 60, now);
-      W.sparkles.update(1 / 60, now);
-      for (const penlight of W.penlights) penlight.update(1 / 60, now);
-    }
-    if (current === 'gatePan') {
-      // 房が中央へ来たときの光の粒（本編は updateWorldFx が描く）
-      W.gateBursts.material.uniforms.uPx.value = canvas.height / (2 * Math.tan(W.camera.fov * Math.PI / 360));
-      W.gateBursts.update(1 / 60, performance.now() / 1000, state.burst);
-    }
-    if (current === 'sequence' || current === 'gatePan') W.composer.render();
-    else W.renderer.render(W.scene, W.camera);
+    if (controls.enabled) controls.update();
+    W.confetti.update(dt, t); W.launchConfetti.update(dt, t);
+    W.renderer.info.reset();
+    updateWorldFx(dt, t);
+    renderFrame();
     if (++frames % 30 === 1) {
       const { calls, triangles } = W.renderer.info.render;
-      const seconds = Number(document.getElementById('travel').value) / 100 * RACE_SEQUENCE_DURATION;
-      status.textContent = current === 'sequence'
-        ? `${sampleRaceSequence(seconds).shot} · ${seconds.toFixed(2)} / ${RACE_SEQUENCE_DURATION.toFixed(2)}秒`
-        : `表示中: ${calls.toLocaleString()} draw calls / ${triangles.toLocaleString()} triangles`;
+      status.textContent = `表示中: ${calls.toLocaleString()} draw calls / ${triangles.toLocaleString()} triangles（後処理を含む）`;
     }
   });
   canvas.addEventListener('webglcontextlost', (event) => {
