@@ -295,7 +295,7 @@ export function initEditor() {
     if (!csvOpen){
       if (history.replaceState) history.replaceState(null,'', url); else location.hash = url.split('#')[1];
       txtUrl.value = url;
-      syncCardAnalytics({ allowStart: false });
+      syncCardAnalytics({ allowStart: false, edited: userEdited });
     }
   };
   const applyPreviewAndURL = debounce(applyPreviewAndURLCore, 80);

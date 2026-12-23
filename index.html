@@ -105,7 +105,7 @@
     window.dataLayer = window.dataLayer || [];
     function gtag(){dataLayer.push(arguments);}
     window.nengaAnalyticsDisabled = !/^https?:$/.test(location.protocol)
-      || ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+      || /^(localhost|\[::1\]|(127|10)(\.\d+){3}|(192\.168|172\.(1[6-9]|2\d|3[01]))(\.\d+){2}|.*\.local)$/.test(location.hostname);   // 手元・家の中での確認は数えない
     if (!window.nengaAnalyticsDisabled) {
       gtag('js', new Date());
       gtag('config', 'G-8ZP24N3HRZ', {

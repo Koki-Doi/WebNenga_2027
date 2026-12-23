@@ -19,5 +19,15 @@ test('FPS計測: 平均と最も重い1秒間を要約し、タブ切替の長�
 test('FPS計測: 1秒未満の再生では最低FPSを平均で代用する', () => {
   const stats = createFrameStats();
   for (let i = 0; i < 15; i++) stats.add(1 / 30);
-  assert.deepEqual(stats.summary(), { avg_fps: 30, min_fps: 30 });
+  assert.deepEqual(stats.summary(), { avg_fps: 30, min_fps: 30, max_frame_ms: 33 });
+});
+
+test('FPS計測: 最も長く止まったコマの長さと場面を残し、次の再生へ持ち越さない', () => {
+  const stats = createFrameStats();
+  stats.add(1 / 60, 'fan'); stats.add(.213, 'crowd'); stats.add(.05, 'speech');
+  stats.add(5, 'reveal');                            // 非表示からの復帰は数えない
+  assert.equal(stats.summary().max_frame_ms, 213);
+  assert.equal(stats.summary().slow_phase, 'crowd');
+  stats.reset(); stats.add(1 / 60, 'fan');
+  assert.deepEqual([stats.summary().max_frame_ms, stats.summary().slow_phase], [17, 'fan']);
 });

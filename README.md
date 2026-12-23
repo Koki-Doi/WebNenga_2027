@@ -112,7 +112,7 @@ iPhoneでは、カードの反転やガチャのタップに[iOS 18からのス�
 
 ## 開発メモ
 - **模型室**: `model-preview.html` を同じ静的サーバーで開くと、扇子・廊下の扉・ゲート・観客席・コース・発走・セリフ・確定画面など13場面を確認できます。カメラと光は本編の場面をそのまま借りるので、実時間の再生もコマ送りも本編と同じ画になります。模型の回転／拡大、扉の開閉、ワイヤーフレーム、視点リセットに対応。実際の共有カードは読み込みません。
-- **回帰確認**: Node.js で `node --test tests/*.test.mjs`（2026-12-23時点で132件）。3D形状は別途、静的サーバー上の `tests/model-geometry.html` で11項目を確認できます（Three.jsのCDN接続が必要）。
+- **回帰確認**: Node.js で `node --test tests/*.test.mjs`（2026-12-23時点で133件）。3D形状は別途、静的サーバー上の `tests/model-geometry.html` で11項目を確認できます（Three.jsのCDN接続が必要）。
 - 現行コード全体とGA4の調査は [`docs/code-audit.md`](docs/code-audit.md)、性能・ジャイロの変更履歴は [`docs/performance-review.md`](docs/performance-review.md) を参照してください。
 - モデリング改善と調査記録は [`docs/project-review.md`](docs/project-review.md) を参照してください。
 - ビルドレス構成です。編集後はブラウザをリロードするだけで反映されます。

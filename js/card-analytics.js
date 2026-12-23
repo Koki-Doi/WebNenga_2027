@@ -97,11 +97,12 @@ const CARD_EVENTS = ['card_view', 'card_flip_to_back', 'card_leave', 'js_error',
 const PAGE_EVENTS = new Set(['js_error', 'editor_open', 'editor_template', 'editor_background',
   'bg_upload_result', 'share_link', 'csv_generate', 'print_card', 'gyro_permission']);
 const EVENTS = new Set([...CARD_EVENTS, ...PAGE_EVENTS]);
-const PHASES = new Set(['fan', 'dash', 'doorOpen', 'crowd', 'sky', 'whiteflash',
+// loading は、タップしてから開演するまで
+const PHASES = new Set(['loading', 'fan', 'dash', 'doorOpen', 'crowd', 'sky', 'whiteflash',
   'gateWide', 'gatePass', 'lamp', 'goldGate', 'run', 'speech', 'reveal']);
 const ERRORS = new Set(['script_error', 'unhandled_rejection', 'gacha_failed', 'phase_failed', 'capture_failed']);
 const NUMBERS = ['wait_ms', 'duration_sec', 'sec_to_back', 'engaged_sec', 'flip_count', 'init_ms',
-  'avg_fps', 'min_fps', 'speech_taps', 'speech_auto', 'url_length', 'rows_ok', 'rows_ng'];
+  'avg_fps', 'min_fps', 'max_frame_ms', 'speech_taps', 'speech_auto', 'url_length', 'rows_ok', 'rows_ng'];
 const ENUMS = {
   completion_reason: ['completed', 'skipped', 'error'],
   preloaded: ['yes', 'no'],
@@ -166,6 +167,7 @@ function send(context, eventName, params = {}, trusted = {}) {
     if (values.includes(params[key])) safe[key] = params[key];
   }
   if (PHASES.has(params.phase)) safe.phase = params.phase;
+  if (PHASES.has(params.slow_phase)) safe.slow_phase = params.slow_phase;
   if (ERRORS.has(params.error_code)) safe.error_code = params.error_code;
   if (eventName === 'js_error' || eventName === 'gacha_error') {
     if (params.error_message != null) safe.error_message = String(params.error_message);
@@ -205,6 +207,7 @@ function flushEngagement() {
   send(visit, 'card_leave', {
     engaged_sec: visit.pendingMs / 1000, flip_count: visit.flips, transport_type: 'beacon',
     phase: gacha.phase, avg_fps: gacha.avg_fps, min_fps: gacha.min_fps,
+    max_frame_ms: gacha.max_frame_ms, slow_phase: gacha.slow_phase,
   }, lookOf(visit));
   visit.pendingMs = 0;
   visit.flips = 0;
@@ -212,7 +215,9 @@ function flushEngagement() {
 
 // replaceState does not fire hashchange. The editor calls this explicitly after updating its URL.
 // A bare editor must not become a recipient visit merely by generating its first share URL.
-export function syncCardAnalytics({ allowStart = true } = {}) {
+// 宛名・差出人を編集するとIDも1文字ごとに変わる。閲覧ではないので、元のカードの訪問を終えるだけにする。
+// 開いた直後の書き直し（edited なし）でIDが変わっても、見ているカードは同じなので訪問を続ける。
+export function syncCardAnalytics({ allowStart = true, edited = false } = {}) {
   if (!initialized) return;
   const info = cardInfo();
   const id = info?.id;
@@ -220,10 +225,10 @@ export function syncCardAnalytics({ allowStart = true } = {}) {
     Object.assign(visit, info);
     return;
   }
-  const hadVisit = !!visit;
+  if (visit && id && !allowStart && !edited) return;
   flushEngagement();
   visit = null;
-  if (!id || (!hadVisit && !allowStart)) return;
+  if (!id || !allowStart) return;
   let seq = 0;
   try {
     const key = `nenga:views:${id}`;

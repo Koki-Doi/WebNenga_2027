@@ -215,7 +215,7 @@ async function build(card) {
     const rawDt = (now - lastT) / 1000;
     const dt = Math.min(rawDt || 0, .05);
     lastT = now;
-    perf.add(rawDt);
+    perf.add(rawDt, state.phase);
     frame(dt);
   }
   function startLoop() {

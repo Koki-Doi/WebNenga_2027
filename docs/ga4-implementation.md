@@ -1,6 +1,6 @@
 # GA4実装・検証記録
 
-更新日: 2026-09-27。全体調査後の修正と、ユーザー指定による氏名・本文・生エラー送信を反映した現行仕様。
+更新日: 2026-12-23。全体調査後の修正と、ユーザー指定による氏名・本文・生エラー送信を反映した現行仕様。
 
 ## 変更点
 
@@ -17,6 +17,14 @@
 - ガチャ: 開始時に先読みの有無・初期化時間・端末性能（画素密度・CPUコア数・端末メモリ）、完了時に平均FPS・最も重い1秒間のFPS・セリフのタップ/自動送り回数・結果画面の終わり方を送る。再生中の `card_leave` にはその時点の場面とFPSを付ける。ミュート操作 `gacha_mute` と、カード撮影失敗（`capture_failed`）も送る。FPS集計は `js/gacha/frame-stats.js`。
 - 氏名・本文を付けないページイベントを追加（エディタ操作・画像アップロード結果・共有・CSV生成・印刷・ジャイロ許可）。カードを開いていない時のJSエラーもページイベントとして送る（従来は破棄していた）。
 - 受取人として開いた端末を `nenga:received` に記録し、ページイベントの `was_recipient` で「受取人が自分でも作ったか」を見られるようにした。
+
+### 数え過ぎの修正と追加計測（2026-12-23）
+
+- カードを開いたまま宛名・差出人を編集すると、1文字ごとにカードIDが変わり、そのたびに `card_view` と `card_leave` を送っていた。編集でIDが変わったら元のカードの訪問を終えるだけにし、閲覧は増やさない。編集後の試し見も計測しない。これより前の `card_view`（特に `viewer_role=creator`）には入力途中の分が混ざっている。
+- 開いた直後にエディタがIDを書き直しても、リンクのIDのまま1回の閲覧として続ける。
+- `gacha_complete` とガチャ中の `card_leave` に、最も長く止まったコマの長さ `max_frame_ms` と、その場面 `slow_phase` を付ける。`min_fps` は1秒の平均なので、一瞬の停止が分からなかった。
+- タップしてから開演までに閉じた場合、`card_leave` の `phase` を `loading` にする。
+- 家の中のアドレス（10.x、172.16〜31.x、192.168.x、127.x、`.local`）では計測しない。
 
 ## 送信データ
 
@@ -44,12 +52,12 @@
 | --- | --- |
 | `card_view` | 有効な共有形式のカード訪問開始。ロード・別IDへの移動時。`template_id`（mtid、無効ならnone）、`bg_type`（default/sampleN/upload/data_url/other）、`show_kinga`・`msg_bg`（on/off）、`message_length`、`url_length`、`connection`（slow-2g/2g/3g/4g/unknown）、`reduced_motion`（yes/no）。`dom_ready_ms` は1ページ最初のカードだけ |
 | `card_flip_to_back` | 訪問中に初めて裏面へ変化。`sec_to_back` はそのカードの訪問開始からの秒数。非表示時間も含み、編集の自動反転も対象。見た目別に比べるため `template_id/bg_type` も付く |
-| `card_leave` | 非表示、pagehide、別IDへ切替・リンク解除。`engaged_sec/flip_count` は前回送信からの差分。beacon指定。`template_id/bg_type` 付き。ガチャ再生中なら `phase/avg_fps/min_fps` も付く |
+| `card_leave` | 非表示、pagehide、別IDへ切替・リンク解除。`engaged_sec/flip_count` は前回送信からの差分。beacon指定。`template_id/bg_type` 付き。ガチャ再生中なら `phase/avg_fps/min_fps/max_frame_ms/slow_phase` も付く（開演待ちは `phase=loading` だけ） |
 | `js_error` | `error_code=script_error/unhandled_rejection`。1ロード最大3件。`error_message` にError.messageまたは拒否理由・イベントのmessageを送信。スタック全体の専用送信はしない。`ui_context`（card/editor/gacha/none）付き。カードを開いていない時は氏名・本文なしのページイベントとして送る |
 | `gacha_start` | 再生開始。通常クリック経路は `wait_ms`・`preloaded`（yes/no）・`init_ms` 付き。`init_ms` は組み立て開始から開演できるまでの時間。2026-12-23以降は最初の場面までの時間で、カードが舞い降りるあいだ休む分も含む（以前は全場面の組み立て時間なので、前後の値は比べない）。端末性能 `dpr/cpu_cores/device_memory`（取得できる場合のみ） |
 | `gacha_skip` | SKIP時の `phase` |
 | `gacha_mute` | ミュート切替。`muted`（on/off）と `phase`。※2026-11-22 にガチャの音（BGM・効果音・🔊ボタン）を廃止したため現在は送られない（許可リストには残置） |
-| `gacha_complete` | `duration_sec` と `completion_reason=completed/skipped/error`。途中フェーズ例外があればerrorを優先。`avg_fps/min_fps`、`speech_taps/speech_auto`、結果画面まで進んだ場合は `reveal_exit`（tap/timeout） |
+| `gacha_complete` | `duration_sec` と `completion_reason=completed/skipped/error`。途中フェーズ例外があればerrorを優先。`avg_fps/min_fps`、`max_frame_ms/slow_phase`、`speech_taps/speech_auto`、結果画面まで進んだ場合は `reveal_exit`（tap/timeout） |
 | `gacha_error` | `error_code=gacha_failed/phase_failed/capture_failed` と `error_message`。フェーズ失敗の場合は `phase` も送る。capture_failedは実カード撮影の失敗で、演出は手描き表示のまま続く |
 
 `min_fps` は1秒ごとの区間で最も低いFPS（1秒未満の再生では平均で代用）。1秒を超えるフレーム間隔はタブ非表示とみなして除外する。数値指標はGA上で合計されるため、平均はイベント数で割って求める。
@@ -107,11 +115,13 @@
 
 - GA4カスタム定義（すべてイベントスコープ）。2026-09-26に登録: ディメンション `card_id/recipient/sender/phase/in_app/viewport/orientation/view_seq/error_message/viewer_role`、指標 `duration_sec/sec_to_back/engaged_sec/flip_count/wait_ms`。
 - 2026-09-27に追加登録: ディメンション `message/error_code/completion_reason/template_id/bg_type/show_kinga/msg_bg/connection/reduced_motion/preloaded/reveal_exit/muted/method/result/ui_context/was_recipient/dpr/cpu_cores/device_memory`、指標 `message_length/url_length/dom_ready_ms/init_ms/avg_fps/min_fps/speech_taps/speech_auto/rows_ok/rows_ng`（ディメンション29件・指標15件）。`phase` の表示名は「ガチャスキップ位置」から「ガチャ場面」に変更。登録前に届いたイベントの値は、登録後もレポートに出ない。
+- 2026-12-23に追加登録: ディメンション `slow_phase`（最長停止の場面）、指標 `max_frame_ms`（最長停止時間、ミリ秒）。計30件・16件。キーイベントに `card_flip_to_back` と `gacha_complete`（スキップを含む）を指定した。データ保持は14か月。
 - カスタム指標は合計値で表示される。平均FPS・表示準備時間などの平均は「指標の合計 ÷ そのイベントのイベント数」で求める。`dom_ready_ms` はページ内の最初のcard_viewだけに付く。
 - データ探索（2026-09-27時点）: 年賀状 宛名別ログ（宛名別サマリー / 閲覧場所・端末 / 閲覧環境・流入元 / タイムライン / 宛名別の閲覧時間）、改善① 閲覧ファネル、改善② 端末・ブラウザ別の完走率（OS・ブラウザ・アプリ別 / 画面サイズ別 / エラー一覧 / 回線・設定別）、改善③ ガチャ演出の評価（スキップ位置 / 所要時間・読込・FPS / 離脱時の場面 / 端末性能と初期化 / 演出中の操作）、改善④ 閲覧体験・見返し・開封タイミング、改善⑤ 作成者の行動（操作の流れ / テンプレート・背景の選択 / 共有・印刷・CSVの結果）、改善⑥ 表示性能・読込（カード表示の準備時間 / ガチャの読込待ち / 共有URLの長さ）、改善⑦ カードの見た目（見た目別の到達 / 見た目別の閲覧時間 / 表示オプション・文字数 / ジャイロ許可）。今回追加したタブのうち、改善⑥⑦・改善②「回線・設定別」・改善③「離脱時の場面」「端末性能と初期化」「演出中の操作」は `閲覧者の種別 ≠ creator` で作成者本人の閲覧を除く（改善⑤は作成者の操作を見るため除外しない）。
 - 1イベントのパラメータは最大でもcard_viewの約21個で、GA4の上限25個に収まる。見た目の属性はcard_viewだけ、端末性能はgacha_startだけに付けて件数を抑えている。`message` はGA側の文字数制限で長文が切れる可能性があり、本文の分析は `message_length` を使う。
 - 拡張計測による履歴・フォーム等の自動イベントは管理画面に依存する。コードのconfig指定だけで自動計測全体を監査・制御したとは扱わない。履歴変更によるpage_viewの重複や意図しないフォーム計測を確認する。[Googleのページビュー仕様](https://developers.google.com/analytics/devguides/collection/ga4/views)
 - 既存URLとの互換性のため、宛名・差出人に由来するカードIDは維持。同じ組合せの別年度も同じID。IDのランダム化・人物とカードの対応管理は別設計が必要で、今回の変更だけで匿名性や規約適合性を保証するものではない。
-- localhost以外の検証ホスト・LAN IPは自動除外しない。同意管理、本番プロパティのフィルタ、保存期間も今回未変更。
+- 公開中の検証用ページは自動除外しない。同意管理と本番プロパティのフィルタは未変更（内部トラフィックのフィルタは「テスト」のまま）。
+- `WebNenga` と `WebNenga_2027` の公開ページは同じ測定IDへ送る。分けて見るときはページのパスで絞る。
 - completeは結果画面のタップ待ちを含む。スキップなし成功を見る場合はcompletion_reason=completedを使う。独自の再生試行IDはまだない。
 - 元のガチャエンジンのカードデータ再構築、共有コピーの非同期flush、画像処理・印刷の競合等は [コード全体調査](code-audit.md) に残した別領域の課題。

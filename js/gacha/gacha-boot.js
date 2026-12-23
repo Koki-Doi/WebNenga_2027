@@ -60,6 +60,7 @@ window.addEventListener('DOMContentLoaded', () => {
     showLoading();
     const tTap = performance.now();
     const tracker = createCardTracker();
+    setActiveGacha(() => ({ phase: 'loading' }));   // 開演を待つあいだに閉じられたことも分かるようにする
     const preloaded = !!engine;                 // タップ時点で組み立てが終わっていたか
     // 初回操作からの経過時間を測る。先読みや ?gphase からは起動しない。
     const feedback = e.isTrusted ? createGachaImpacts() : null;
@@ -69,6 +70,7 @@ window.addEventListener('DOMContentLoaded', () => {
       hideLoading();
       await eng.play({ waitMs: Math.round(performance.now() - tTap), preloaded, tracker, onActive: setActiveGacha, feedback });
     } catch (err) {
+      setActiveGacha(null);
       hideLoading();
       console.error('gacha failed, falling back to flip', err);
       tracker('gacha_error', { error_code: 'gacha_failed', error_message: String(err?.message ?? err) });

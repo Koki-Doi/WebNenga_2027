@@ -103,8 +103,17 @@ test('GA4: replaceStateの明示通知、同一ID更新、素のエディタを�
   const t = setup(); t.start();
   t.change(hash('abc', { a: '宛名 太郎', s: '差出人', m: 'updated' }), null);
   t.api.syncCardAnalytics({ allowStart: false }); assert.equal(t.sent.length, 1);
-  t.change(hash('second'), null); t.api.syncCardAnalytics({ allowStart: false });
-  assert.equal(t.sent.at(-1).card_id, 'second');
+  // 宛名の入力でIDが次々変わっても、閲覧は増やさず、元のカードの訪問を1回だけ終える。
+  t.advance(1000);
+  t.change(hash('rewritten'), null); t.api.syncCardAnalytics({ allowStart: false });   // 開いた直後の書き直し
+  t.api.trackCard('gacha_start');
+  assert.deepEqual([t.sent.length, t.sent.pop().card_id], [2, 'abc']);
+  for (const id of ['second', 'third', 'fourth']) {
+    t.change(hash(id), null); t.api.syncCardAnalytics({ allowStart: false, edited: true });
+  }
+  assert.deepEqual(t.sent.map(e => [e.name, e.card_id]), [['card_view', 'abc'], ['card_leave', 'abc']]);
+  t.change(hash('fifth'));
+  assert.deepEqual([t.sent.at(-1).name, t.sent.at(-1).card_id], ['card_view', 'fifth']);
   const editor = setup({ initialHash: '' }); editor.start();
   editor.change(hash(), null); editor.api.syncCardAnalytics({ allowStart: false });
   editor.api.trackCard('gacha_start'); assert.equal(editor.sent.length, 0);
@@ -237,12 +246,16 @@ test('GA4: card_viewにカードの見た目・URL長・表示環境を付け、
 
 test('GA4: ガチャ再生中の離脱は場面とFPSをcard_leaveへ付け、終了後は付けない', () => {
   const t = setup(); t.start(); t.advance(500);
-  t.api.setActiveGacha(() => ({ phase: 'gatePass', avg_fps: 41.5, min_fps: 18.2 }));
+  t.api.setActiveGacha(() => ({ phase: 'gatePass', avg_fps: 41.5, min_fps: 18.2, max_frame_ms: 213, slow_phase: 'crowd' }));
   t.visibility('hidden');
   let leave = t.sent.at(-1);
   assert.equal(leave.phase, 'gatePass');
   assert.equal(leave.avg_fps, 41.5);
   assert.equal(leave.min_fps, 18.2);
+  assert.deepEqual([leave.max_frame_ms, leave.slow_phase], [213, 'crowd']);
+  t.api.setActiveGacha(() => ({ phase: 'loading' }));
+  t.visibility('visible'); t.advance(100); t.visibility('hidden');
+  assert.equal(t.sent.at(-1).phase, 'loading');
   t.api.setActiveGacha(() => ({ phase: 'not-a-phase' }));
   t.visibility('visible'); t.advance(100); t.visibility('hidden');
   assert.equal(t.sent.at(-1).phase, undefined);
@@ -315,15 +328,16 @@ test('GAタグ: localhostでは読込なし、本番ではクエリ・フラグ�
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   const snippet = html.match(/<script>\s*window\.dataLayer[\s\S]*?<\/script>/)[0]
     .replace(/^<script>|<\/script>$/g, '');
-  for (const host of ['localhost', '127.0.0.1', '[::1]', 'example.com']) {
+  for (const host of ['localhost', '127.0.0.1', '[::1]', '192.168.1.6', '10.0.0.2', '172.20.10.4', 'my-pc.local', 'example.com', '172.32.0.1', '10.example.com']) {
+    const counted = ['example.com', '172.32.0.1', '10.example.com'].includes(host);
     const context = { location: new URL(`https://${host}/nenga/?private=name#data=private`),
       document: { createElement: () => ({}), head: { appendChild: tag => tags.push(tag) } } };
     const tags = []; context.window = context;
     runInNewContext(snippet, context);
-    assert.equal(tags.length, host === 'example.com' ? 1 : 0);
+    assert.equal(tags.length, counted ? 1 : 0, host);
     if (tags.length) {
       const config = context.dataLayer[1][2];
-      assert.equal(config.page_location, 'https://example.com/nenga/');
+      assert.equal(config.page_location, `https://${host}/nenga/`);
       assert.equal(config.page_referrer, '');
     }
   }
